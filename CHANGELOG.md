@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still does everything else and saves its state first.
 - `apply` no longer overwrites a template's destination if that file wasn't
   written by heimdal or was edited since; use `--force` or `--backup`.
+- `heimdal validate` now fails on keys heimdal doesn't recognize (such as
+  `homebrew_cask:`), and `apply` warns about them. They were silently ignored.
 
 ### Fixed
 
@@ -42,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   could stop halfway with the new key already active. Such entries are now
   kept unchanged, and every file is processed.
 - The list of secret names is no longer overwritten when it can't be decrypted.
+- `packages add`/`remove` and `profile create`/`clone` keep the comments and
+  layout of `heimdal.yaml`. If a layout can't be edited in place, the original
+  is saved as `heimdal.yaml.bak` first.
 
 ### Security
 

@@ -21,7 +21,13 @@ pub fn run(args: ValidateArgs) -> Result<()> {
     };
 
     let config = load_config(&config_path)?;
-    let errors = validate_config(&config);
+    let mut errors = validate_config(&config);
+    let yaml = std::fs::read_to_string(&config_path)?;
+    errors.extend(
+        crate::config::unknown_keys(&yaml, &config)
+            .into_iter()
+            .map(|key| format!("Unknown key '{key}' — heimdal ignores it. Is it a typo?")),
+    );
 
     if errors.is_empty() {
         let profile_count = config.profiles.len();

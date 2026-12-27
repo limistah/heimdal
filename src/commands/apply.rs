@@ -29,6 +29,13 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
         ApplyProgress::new(5)
     };
 
+    let yaml = std::fs::read_to_string(ctx.state.dotfiles_path.join("heimdal.yaml"))?;
+    for key in crate::config::unknown_keys(&yaml, &ctx.config) {
+        crate::utils::warning(&format!(
+            "Unknown key '{key}' in heimdal.yaml is ignored. Is it a typo?"
+        ));
+    }
+
     if args.dry_run {
         crate::utils::info("Dry-run mode — no changes will be made");
     }
@@ -85,7 +92,6 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
         } else {
             ctx.config.prune
         };
-        let yaml = std::fs::read_to_string(ctx.state.dotfiles_path.join("heimdal.yaml"))?;
         // Before installing, so a package that moved between managers (say
         // formula to cask) doesn't clash with its old copy.
         let mut outcome = crate::prune::run(
