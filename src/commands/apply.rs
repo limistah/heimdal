@@ -76,6 +76,7 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
     // ── [2/5] Installing packages ────────────────────────────────────────────
     let t = Instant::now();
     let stage2 = progress.stage(2, "Installing packages");
+    let mut failed_packages = 0;
     if !args.dotfiles_only {
         let mode = if args.no_prune {
             PruneMode::Off
@@ -117,6 +118,7 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
             args.force,
             &mut ctx.state,
         )?);
+        failed_packages = outcome.failed.len();
         if outcome.failed.is_empty() {
             stage2.finish_success(t.elapsed());
         } else {
@@ -229,13 +231,21 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
     // ── [4/5] Templates ──────────────────────────────────────────────────────
     let t = Instant::now();
     let stage4 = progress.stage(4, "Templates");
+    let mut failed_templates = 0;
     if !args.packages_only {
         for tmpl in &ctx.profile.templates {
             let src = ctx.state.dotfiles_path.join(&tmpl.src);
             let dest = crate::utils::expand_path(&tmpl.dest);
-            let vars = crate::templates::build_vars(&tmpl.vars, "env");
-            if let Err(e) = crate::templates::render_file(&src, &dest, &vars, args.dry_run) {
+            let opts = crate::templates::RenderOptions {
+                dry_run: args.dry_run,
+                force: args.force,
+                backup: args.backup,
+                home_dir: &apply_ctx.home_dir,
+            };
+            let rendered = &mut ctx.state.rendered_templates;
+            if let Err(e) = crate::templates::render_file(&src, &dest, &tmpl.vars, opts, rendered) {
                 crate::utils::warning(&format!("Template '{}' failed: {}", tmpl.src, e));
+                failed_templates += 1;
             }
         }
         #[cfg(target_os = "macos")]
@@ -274,5 +284,12 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
         s.save()?;
     }
 
+    // Everything that could be done was, and is saved. Still exit non-zero, so
+    // scripts and auto-sync can tell that something needs attention.
+    anyhow::ensure!(
+        failed_packages == 0 && failed_templates == 0,
+        "apply finished with problems: {failed_packages} package(s) and {failed_templates} \
+         template(s) failed"
+    );
     Ok(())
 }

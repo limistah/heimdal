@@ -292,6 +292,9 @@ pub enum TemplateCmd {
         src: String,
         #[arg(short, long)]
         profile: Option<String>,
+        /// Print real secret values instead of <secret:name>
+        #[arg(long)]
+        show_secrets: bool,
     },
     /// List all templates
     List,
