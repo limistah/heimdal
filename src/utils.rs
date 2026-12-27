@@ -83,26 +83,26 @@ pub fn hostname() -> String {
 // Terminal output
 pub fn success(msg: &str) {
     if get_verbosity() != Verbosity::Quiet {
-        println!("{} {}", "✓".green().bold(), msg);
+        crate::progress::emit(&format!("{} {}", "✓".green().bold(), msg), false);
     }
 }
 pub fn info(msg: &str) {
     if get_verbosity() != Verbosity::Quiet {
-        println!("{} {}", "ℹ".blue(), msg);
+        crate::progress::emit(&format!("{} {}", "ℹ".blue(), msg), false);
     }
 }
 pub fn warning(msg: &str) {
     // warnings always surface, even in quiet mode
-    eprintln!("{} {}", "⚠".yellow(), msg);
+    crate::progress::emit(&format!("{} {}", "⚠".yellow(), msg), true);
 }
 pub fn step(msg: &str) {
     if get_verbosity() != Verbosity::Quiet {
-        println!("  {} {}", "→".cyan(), msg);
+        crate::progress::emit(&format!("{} {}", "→".cyan(), msg), false);
     }
 }
 pub fn verbose(msg: &str) {
     if get_verbosity() == Verbosity::Verbose {
-        println!("  {} {}", "·".dimmed(), msg);
+        crate::progress::emit(&format!("{} {}", "·".dimmed(), msg), false);
     }
 }
 

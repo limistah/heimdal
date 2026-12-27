@@ -37,7 +37,7 @@ We love new ideas! Please open an issue with:
 
 ### Prerequisites
 
-- Rust 1.70 or higher
+- Rust 1.88 or higher
 - Git
 
 ### Building

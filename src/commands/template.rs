@@ -1,14 +1,18 @@
 use crate::cli::TemplateCmd;
 use crate::config::{load_config, resolve_profile};
 use crate::state::State;
-use crate::templates::{build_vars, render_string};
+use crate::templates::{build_vars, render_redacted, render_string};
 use crate::utils::info;
 use anyhow::Result;
 
 pub fn run(action: TemplateCmd) -> Result<()> {
     match action {
         TemplateCmd::List => list(),
-        TemplateCmd::Preview { src, profile } => preview(&src, profile.as_deref()),
+        TemplateCmd::Preview {
+            src,
+            profile,
+            show_secrets,
+        } => preview(&src, profile.as_deref(), show_secrets),
         TemplateCmd::Variables { profile } => variables(profile.as_deref()),
     }
 }
@@ -27,7 +31,7 @@ fn list() -> Result<()> {
     Ok(())
 }
 
-fn preview(src_name: &str, profile_name: Option<&str>) -> Result<()> {
+fn preview(src_name: &str, profile_name: Option<&str>, show_secrets: bool) -> Result<()> {
     let state = State::load()?;
     let config = load_config(&state.dotfiles_path.join("heimdal.yaml"))?;
     let prof_name = profile_name.unwrap_or(&state.active_profile);
@@ -46,9 +50,13 @@ fn preview(src_name: &str, profile_name: Option<&str>) -> Result<()> {
         })?;
 
     let src_path = state.dotfiles_path.join(&entry.src);
-    let vars = build_vars(&entry.vars, "env");
     let content = std::fs::read_to_string(&src_path)?;
-    print!("{}", render_string(&content, &vars));
+    let output = if show_secrets {
+        render_string(&content, &build_vars(&entry.vars, "env"))
+    } else {
+        render_redacted(&content, &entry.vars)
+    };
+    print!("{output}");
     Ok(())
 }
 

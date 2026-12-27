@@ -605,6 +605,56 @@ pub fn validate_config(config: &HeimdalConfig) -> Vec<String> {
     errors
 }
 
+/// Dotted paths of keys in `yaml` that heimdal doesn't recognize, found by
+/// comparing the file with what survives a round trip through `HeimdalConfig`.
+pub fn unknown_keys(yaml: &str, config: &HeimdalConfig) -> Vec<String> {
+    use serde_yaml_ng::Value;
+
+    fn check(raw: Option<&Value>, known: Option<&Value>, path: &str, out: &mut Vec<String>) {
+        let (Some(Value::Mapping(raw)), Some(Value::Mapping(known))) = (raw, known) else {
+            return;
+        };
+        for key in raw.keys() {
+            if !known.contains_key(key) {
+                out.push(format!("{}{}", path, key.as_str().unwrap_or("?")));
+            }
+        }
+    }
+
+    let (Ok(raw), Ok(known)) = (
+        serde_yaml_ng::from_str::<Value>(yaml),
+        serde_yaml_ng::to_value(config),
+    ) else {
+        return vec![];
+    };
+    let mut out = Vec::new();
+    check(Some(&raw), Some(&known), "", &mut out);
+    for section in ["packages", "toolchains"] {
+        check(
+            raw.get(section),
+            known.get(section),
+            &format!("{section}."),
+            &mut out,
+        );
+    }
+    for name in config.profiles.keys() {
+        let raw = raw.get("profiles").and_then(|p| p.get(name.as_str()));
+        let known = known.get("profiles").and_then(|p| p.get(name.as_str()));
+        let path = format!("profiles.{name}.");
+        check(raw, known, &path, &mut out);
+        for section in ["packages", "toolchains"] {
+            check(
+                raw.and_then(|r| r.get(section)),
+                known.and_then(|k| k.get(section)),
+                &format!("{path}{section}."),
+                &mut out,
+            );
+        }
+    }
+    out.sort();
+    out
+}
+
 /// Write a minimal valid heimdal.yaml to `path` for the given profile name.
 pub fn create_minimal_config(path: &std::path::Path, profile_name: &str) -> anyhow::Result<()> {
     let mut profiles = HashMap::new();
@@ -652,6 +702,28 @@ pub fn write_config(path: &Path, config: &HeimdalConfig) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_keys_are_reported_at_every_level() {
+        let yaml = r#"
+heimdal: { version: "1" }
+pakages: {}
+packages: { brew: [x] }
+profiles:
+  work:
+    package: {}
+    packages: { homebrew_cask: [slack] }
+"#;
+        assert_eq!(
+            unknown_keys(yaml, &serde_yaml_ng::from_str(yaml).unwrap()),
+            [
+                "packages.brew",
+                "pakages",
+                "profiles.work.package",
+                "profiles.work.packages.homebrew_cask"
+            ]
+        );
+    }
 
     #[test]
     fn resolve_profile_merges_top_level_ignore() {

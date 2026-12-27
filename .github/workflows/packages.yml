@@ -1,14 +1,27 @@
 name: Build Packages
 
 on:
-  release:
-    types: [published]
+  # From release.yml, once the release exists.
+  workflow_call:
+    inputs:
+      version:
+        description: 'Version or tag to build (e.g., 1.0.0 or v1.0.0)'
+        type: string
+        required: true
+      upload:
+        description: 'Attach the packages to the GitHub release'
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to build (e.g., 1.0.0)'
+        description: 'Version or tag to build (e.g., 1.0.0 or v1.0.0)'
+        type: string
         required: true
-        default: '1.0.0'
+      upload:
+        description: 'Attach the packages to the GitHub release'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -19,20 +32,16 @@ jobs:
     runs-on: ubuntu-latest
     
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       
       - name: Set version
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ github.event.inputs.version }}"
-          else
-            VERSION=${GITHUB_REF#refs/tags/v}
-          fi
-          echo "VERSION=${VERSION}" >> $GITHUB_ENV
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: echo "VERSION=${INPUT_VERSION#v}" >> "$GITHUB_ENV"
       
       - name: Download binary
         run: |
-          curl -LO "https://github.com/limistah/heimdal/releases/download/v${VERSION}/heimdal-linux-amd64.tar.gz"
+          curl -fLO "https://github.com/limistah/heimdal/releases/download/v${VERSION}/heimdal-linux-amd64.tar.gz"
           tar xzf heimdal-linux-amd64.tar.gz
       
       - name: Build DEB package
@@ -66,16 +75,17 @@ jobs:
           echo "PACKAGE_FILE=${PACKAGE_DIR}.deb" >> $GITHUB_ENV
       
       - name: Upload to Release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v1
+        if: inputs.upload
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          tag_name: v${{ env.VERSION }}
           files: ./${{ env.PACKAGE_FILE }}
       
       - name: Upload as Artifact
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
+        if: ${{ !inputs.upload }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: deb-package
           path: ./${{ env.PACKAGE_FILE }}
@@ -85,16 +95,12 @@ jobs:
     runs-on: ubuntu-latest
     
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       
       - name: Set version
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ github.event.inputs.version }}"
-          else
-            VERSION=${GITHUB_REF#refs/tags/v}
-          fi
-          echo "VERSION=${VERSION}" >> $GITHUB_ENV
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: echo "VERSION=${INPUT_VERSION#v}" >> "$GITHUB_ENV"
       
       - name: Install RPM build tools
         run: |
@@ -103,7 +109,7 @@ jobs:
       
       - name: Download binary
         run: |
-          curl -LO "https://github.com/limistah/heimdal/releases/download/v${VERSION}/heimdal-linux-amd64.tar.gz"
+          curl -fLO "https://github.com/limistah/heimdal/releases/download/v${VERSION}/heimdal-linux-amd64.tar.gz"
           tar xzf heimdal-linux-amd64.tar.gz
       
       - name: Create RPM structure
@@ -161,16 +167,17 @@ jobs:
           echo "RPM_FILE=${RPM_FILE}" >> $GITHUB_ENV
       
       - name: Upload to Release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v1
+        if: inputs.upload
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          tag_name: v${{ env.VERSION }}
           files: ./${{ env.RPM_FILE }}
       
       - name: Upload as Artifact
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
+        if: ${{ !inputs.upload }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rpm-package
           path: ./${{ env.RPM_FILE }}
@@ -185,20 +192,16 @@ jobs:
         run: |
           apk add --no-cache git curl tar abuild sudo build-base
       
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       
       - name: Set version
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ github.event.inputs.version }}"
-          else
-            VERSION=${GITHUB_REF#refs/tags/v}
-          fi
-          echo "VERSION=${VERSION}" >> $GITHUB_ENV
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: echo "VERSION=${INPUT_VERSION#v}" >> "$GITHUB_ENV"
       
       - name: Download binary
         run: |
-          curl -LO "https://github.com/limistah/heimdal/releases/download/v${VERSION}/heimdal-linux-amd64.tar.gz"
+          curl -fLO "https://github.com/limistah/heimdal/releases/download/v${VERSION}/heimdal-linux-amd64.tar.gz"
           tar xzf heimdal-linux-amd64.tar.gz
       
       - name: Create APK build user
@@ -246,16 +249,17 @@ jobs:
           echo "APK_FILE=${APK_FILE}" >> $GITHUB_ENV
       
       - name: Upload to Release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v1
+        if: inputs.upload
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          tag_name: v${{ env.VERSION }}
           files: ./${{ env.APK_FILE }}
       
       - name: Upload as Artifact
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
+        if: ${{ !inputs.upload }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: apk-package
           path: ./${{ env.APK_FILE }}

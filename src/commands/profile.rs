@@ -1,5 +1,6 @@
 use crate::cli::ProfileCmd;
-use crate::config::{load_config, resolve_profile, write_config, Profile};
+use crate::config::{load_config, resolve_profile, Profile};
+use crate::config_edit;
 use crate::error::HeimdallError;
 use crate::state::State;
 use crate::utils::{info, success};
@@ -149,7 +150,14 @@ fn create(name: &str, extends: Option<&str>) -> Result<()> {
     };
 
     config.profiles.insert(name.to_string(), new_profile);
-    write_config(&config_path, &config)?;
+    // Only `extends`: spelling out every default would be noise.
+    let entry = match extends {
+        Some(parent) => serde_yaml_ng::Mapping::from_iter([("extends".into(), parent.into())]),
+        None => serde_yaml_ng::Mapping::new(),
+    };
+    config_edit::save(&config_path, &config, |text| {
+        config_edit::add_entry(text, &["profiles"], name, &entry.into())
+    })?;
     success(&format!("Created profile '{}'", name));
     Ok(())
 }
@@ -171,8 +179,11 @@ fn clone_profile(source: &str, dest: &str) -> Result<()> {
         anyhow::bail!("Profile '{}' already exists.", dest);
     }
 
+    let entry = serde_yaml_ng::to_value(&source_profile)?;
     config.profiles.insert(dest.to_string(), source_profile);
-    write_config(&config_path, &config)?;
+    config_edit::save(&config_path, &config, |text| {
+        config_edit::add_entry(text, &["profiles"], dest, &entry)
+    })?;
     success(&format!("Cloned '{}' → '{}'", source, dest));
     Ok(())
 }

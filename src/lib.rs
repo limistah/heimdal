@@ -1,6 +1,7 @@
 pub mod cli;
 pub mod commands;
 pub mod config;
+pub mod config_edit;
 pub mod crypto;
 pub mod defaults;
 pub mod error;

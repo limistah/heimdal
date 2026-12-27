@@ -1,6 +1,7 @@
 mod cli;
 mod commands;
 mod config;
+mod config_edit;
 mod crypto;
 // The defaults module is only built on macOS.
 #[cfg(target_os = "macos")]

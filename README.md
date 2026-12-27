@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/limistah/heimdal)](https://github.com/limistah/heimdal/releases)
 [![Crates.io](https://img.shields.io/crates/v/heimdal)](https://crates.io/crates/heimdal)
 [![License](https://img.shields.io/github/license/limistah/heimdal)](LICENSE)
-[![Rust Version](https://img.shields.io/badge/rust-1.70%2B-blue.svg)](https://www.rust-lang.org)
+[![Rust Version](https://img.shields.io/badge/rust-1.88%2B-blue.svg)](https://www.rust-lang.org)
 [![Documentation](https://img.shields.io/badge/docs-wiki-blue)](https://github.com/limistah/heimdal/wiki)
 
 **A universal dotfile and system configuration manager built in Rust**
@@ -25,15 +25,12 @@ Heimdal automatically manages your dotfiles, installs packages, and keeps your d
 brew install limistah/tap/heimdal
 ```
 
-**APT (Debian/Ubuntu)**
-```bash
-# One-line setup
-curl -fsSL https://raw.githubusercontent.com/limistah/heimdal/main/scripts/install-deb.sh | bash
+**Debian/Ubuntu and Fedora/RHEL (x86_64)**
 
-# Or manual
-curl -fsSL https://limistah.github.io/heimdal/gpg | sudo gpg --dearmor -o /usr/share/keyrings/heimdal-archive-keyring.gpg
-echo "deb [signed-by=/usr/share/keyrings/heimdal-archive-keyring.gpg] https://limistah.github.io/heimdal/deb stable main" | sudo tee /etc/apt/sources.list.d/heimdal.list
-sudo apt update && sudo apt install heimdal
+Download the `.deb` or `.rpm` from the [latest release](https://github.com/limistah/heimdal/releases/latest), then:
+```bash
+sudo apt install ./heimdal_*_amd64.deb      # Debian/Ubuntu
+sudo dnf install ./heimdal-*.x86_64.rpm     # Fedora/RHEL
 ```
 
 **Cargo (All Platforms)**
@@ -43,7 +40,7 @@ cargo install heimdal
 
 **Universal installer**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/limistah/heimdal/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/limistah/heimdal/master/install.sh | bash
 ```
 
 **More installation options:** [Installation Guide →](https://github.com/limistah/heimdal/wiki/Installation)
@@ -334,7 +331,7 @@ heimdal rollback
 heimdal history
 
 # Manage secrets
-heimdal secret set API_KEY "secret-value"
+heimdal secret add API_KEY
 heimdal secret get API_KEY
 ```
 

@@ -42,7 +42,7 @@ fn test_apply_dry_run_creates_no_files() {
         .assert()
         .success()
         .stdout(
-            contains("Dry-run")
+            contains("Preview")
                 .or(contains("dry-run"))
                 .or(contains("preview")),
         );
@@ -134,12 +134,12 @@ fn test_apply_backup_preserves_original() {
         home.path().join(".vimrc").is_symlink(),
         ".vimrc must be a symlink after --backup"
     );
-    let backup_dir = home
-        .path()
-        .join(".dotfiles")
-        .join(".heimdal")
-        .join("backups");
+    let backup_dir = home.path().join(".heimdal/backups");
     assert!(backup_dir.exists(), "backup directory must exist");
+    assert!(
+        !home.path().join(".dotfiles/.heimdal/backups").exists(),
+        "originals must not end up in the dotfiles repo"
+    );
 }
 
 #[test]

@@ -271,12 +271,7 @@ pub(crate) fn get_toolchain_packages(field: &str, tc: &crate::config::ToolchainM
 /// go-install entry is already present is decided purely from heimdal's own
 /// `state.package_inventory["go"]` — never a system query. `force` bypasses
 /// this entirely, matching every other manager's `--force` behavior.
-fn maybe_skip_go_installed(
-    entry: &str,
-    force: bool,
-    state: &crate::state::State,
-    stage: &crate::progress::StageBar,
-) -> bool {
+fn maybe_skip_go_installed(entry: &str, force: bool, state: &crate::state::State) -> bool {
     if force {
         return false;
     }
@@ -286,10 +281,8 @@ fn maybe_skip_go_installed(
         .map(|inv| inv.identifiers.contains(entry))
         .unwrap_or(false);
     if already_tracked {
-        stage.println(format!(
-            "         · skip       {} — already installed (per heimdal's own record; \
-            `go install` has no live \"what's installed\" check)",
-            entry
+        crate::utils::verbose(&format!(
+            "{entry} is already installed (by heimdal's own record: Go keeps none)"
         ));
     }
     already_tracked
@@ -310,7 +303,6 @@ fn plan_toolchain_work(
     managers: &[Box<dyn ToolchainManager>],
     force: bool,
     state: &crate::state::State,
-    stage: &crate::progress::StageBar,
     dry_run: bool,
 ) -> anyhow::Result<(Vec<WorkItem>, Vec<(String, String)>, Vec<(String, String)>)> {
     for entry in &toolchains.go {
@@ -351,7 +343,7 @@ fn plan_toolchain_work(
         let (cmd, args) = toolchain_manager_cmd(field);
         for pkg in declared {
             let skip = if field == "go" {
-                maybe_skip_go_installed(&pkg, force, state, stage)
+                maybe_skip_go_installed(&pkg, force, state)
             } else {
                 maybe_skip_installed(
                     field,
@@ -360,7 +352,6 @@ fn plan_toolchain_work(
                     force,
                     &installed_sets,
                     state,
-                    stage,
                     &mut newly_tracked,
                 )
             };
@@ -407,7 +398,7 @@ pub fn install_toolchains_for_profile(
     let managers = all_managers();
 
     let (work, newly_tracked, skipped) =
-        plan_toolchain_work(&profile.toolchains, &managers, force, state, stage, dry_run)?;
+        plan_toolchain_work(&profile.toolchains, &managers, force, state, dry_run)?;
 
     // Packages the system already has but heimdal didn't know about: record
     // them now. Skipped in dry-run — dry-run must never modify state.
@@ -446,8 +437,8 @@ mod tests {
     use crate::progress::ApplyProgress;
 
     fn make_stage() -> (ApplyProgress, crate::progress::StageBar) {
-        let p = ApplyProgress::new(5);
-        let s = p.stage(2, "Installing packages");
+        let p = ApplyProgress::noop();
+        let s = p.stage("Packages");
         (p, s)
     }
 
@@ -549,7 +540,6 @@ mod tests {
 
     #[test]
     fn test_plan_toolchain_work_skips_already_installed_npm_package() {
-        let (_p, stage) = make_stage();
         let toolchains = ToolchainMap {
             npm: vec!["typescript".to_string()],
             ..Default::default()
@@ -557,7 +547,7 @@ mod tests {
         let managers = vec![mock_npm(&["typescript"])];
         let state = crate::state::State::default();
         let (work, newly_tracked, _skipped) =
-            plan_toolchain_work(&toolchains, &managers, false, &state, &stage, false).unwrap();
+            plan_toolchain_work(&toolchains, &managers, false, &state, false).unwrap();
         assert!(
             work.is_empty(),
             "an already-installed npm package must not enqueue an install command"
@@ -570,7 +560,6 @@ mod tests {
 
     #[test]
     fn test_plan_toolchain_work_installs_not_yet_installed_cargo_package() {
-        let (_p, stage) = make_stage();
         let toolchains = ToolchainMap {
             cargo: vec!["ripgrep".to_string()],
             ..Default::default()
@@ -578,7 +567,7 @@ mod tests {
         let managers = vec![mock_cargo(&[])];
         let state = crate::state::State::default();
         let (work, newly_tracked, _skipped) =
-            plan_toolchain_work(&toolchains, &managers, false, &state, &stage, false).unwrap();
+            plan_toolchain_work(&toolchains, &managers, false, &state, false).unwrap();
         assert_eq!(work.len(), 1);
         assert_eq!(work[0].pkg, "ripgrep");
         assert_eq!(work[0].manager_field, "cargo");
@@ -587,7 +576,6 @@ mod tests {
 
     #[test]
     fn test_plan_toolchain_work_force_bypasses_skip() {
-        let (_p, stage) = make_stage();
         let toolchains = ToolchainMap {
             npm: vec!["typescript".to_string()],
             ..Default::default()
@@ -595,7 +583,7 @@ mod tests {
         let managers = vec![mock_npm(&["typescript"])];
         let state = crate::state::State::default();
         let (work, newly_tracked, _skipped) =
-            plan_toolchain_work(&toolchains, &managers, true, &state, &stage, false).unwrap();
+            plan_toolchain_work(&toolchains, &managers, true, &state, false).unwrap();
         assert_eq!(
             work.len(),
             1,
@@ -606,7 +594,6 @@ mod tests {
 
     #[test]
     fn test_plan_toolchain_work_unavailable_manager_skips_without_panic() {
-        let (_p, stage) = make_stage();
         let toolchains = ToolchainMap {
             npm: vec!["typescript".to_string()],
             ..Default::default()
@@ -619,7 +606,7 @@ mod tests {
         })];
         let state = crate::state::State::default();
         let (work, _, _skipped) =
-            plan_toolchain_work(&toolchains, &managers, false, &state, &stage, false).unwrap();
+            plan_toolchain_work(&toolchains, &managers, false, &state, false).unwrap();
         assert!(work.is_empty());
     }
 
@@ -634,7 +621,6 @@ mod tests {
 
     #[test]
     fn test_maybe_skip_go_installed_uses_state_not_live_query() {
-        let (_p, stage) = make_stage();
         let mut state = crate::state::State::default();
         state.record_installed(
             "go",
@@ -644,20 +630,17 @@ mod tests {
         assert!(maybe_skip_go_installed(
             "golang.org/x/tools/cmd/goimports@latest",
             false,
-            &state,
-            &stage
+            &state
         ));
         assert!(!maybe_skip_go_installed(
             "github.com/bufbuild/buf/cmd/buf@v1.32.0",
             false,
-            &state,
-            &stage
+            &state
         ));
     }
 
     #[test]
     fn test_maybe_skip_go_installed_force_bypasses_tracked_state() {
-        let (_p, stage) = make_stage();
         let mut state = crate::state::State::default();
         state.record_installed(
             "go",
@@ -666,21 +649,19 @@ mod tests {
         assert!(!maybe_skip_go_installed(
             "golang.org/x/tools/cmd/goimports@latest",
             true,
-            &state,
-            &stage
+            &state
         ));
     }
 
     #[test]
     fn test_plan_toolchain_work_rejects_go_entry_missing_version() {
-        let (_p, stage) = make_stage();
         let toolchains = ToolchainMap {
             go: vec!["golang.org/x/tools/cmd/goimports".to_string()],
             ..Default::default()
         };
         let managers: Vec<Box<dyn ToolchainManager>> = vec![Box::new(Go)];
         let state = crate::state::State::default();
-        let result = plan_toolchain_work(&toolchains, &managers, false, &state, &stage, false);
+        let result = plan_toolchain_work(&toolchains, &managers, false, &state, false);
         match result {
             Ok(_) => panic!("a go entry missing @version must be rejected up front"),
             Err(e) => assert!(e.to_string().contains("@version")),
