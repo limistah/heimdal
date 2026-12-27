@@ -286,6 +286,21 @@ fn stow_walk_dir(
     Ok(results)
 }
 
+/// Where `--backup` moves `dest`: `~/.heimdal/backups`, mirroring its path
+/// relative to home, with a timestamp. Kept out of the dotfiles repo, where
+/// `heimdal commit` would publish the user's original files.
+pub fn backup_path(dest: &Path, home_dir: &Path) -> PathBuf {
+    let rel = dest
+        .strip_prefix(home_dir)
+        .unwrap_or_else(|_| Path::new(dest.file_name().unwrap_or_default()));
+    let name = rel.file_name().and_then(|n| n.to_str()).unwrap_or("backup");
+    home_dir
+        .join(".heimdal")
+        .join("backups")
+        .join(rel)
+        .with_file_name(format!("{name}.{}", Utc::now().format("%Y%m%dT%H%M%SZ")))
+}
+
 /// Why replacing `dest` would damage the dotfiles repo itself, if it would.
 /// `dest`'s own final symlink isn't followed: replacing a link is harmless.
 fn overlaps_dotfiles(dest: &Path, dotfiles_dir: &Path) -> Option<String> {
@@ -350,32 +365,7 @@ pub fn link_one(src: &Path, dest: &Path, ctx: &ApplyContext) -> Result<LinkResul
             }
             // fall through to create symlink
         } else if ctx.backup {
-            let backup_dir = ctx.dotfiles_dir.join(".heimdal").join("backups");
-            let ts = Utc::now().format("%Y%m%dT%H%M%SZ");
-
-            // Compute relative path from home_dir to preserve directory structure in backups
-            let rel_path = dest.strip_prefix(&ctx.home_dir).unwrap_or_else(|_| {
-                // Fallback: just use the file name if dest isn't under home_dir
-                Path::new(dest.file_name().unwrap_or_default())
-            });
-
-            // Mirror the relative path structure in backups, appending timestamp
-            let backup_file_name = format!(
-                "{}.{}",
-                rel_path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("backup"),
-                ts
-            );
-
-            let backup = if let Some(parent) = rel_path.parent() {
-                // Nested path: preserve parent structure
-                backup_dir.join(parent).join(&backup_file_name)
-            } else {
-                // Top-level file
-                backup_dir.join(&backup_file_name)
-            };
+            let backup = backup_path(dest, &ctx.home_dir);
 
             if ctx.dry_run {
                 // In dry-run, show what would happen but don't actually do it

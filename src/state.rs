@@ -44,6 +44,10 @@ pub struct State {
     /// Additive field — absent in older state.json files.
     #[serde(default)]
     pub last_install_report: Option<crate::report::InstallReport>,
+    /// Hash of each file `apply` rendered from a template, by destination. A
+    /// file that no longer matches was edited by the user.
+    #[serde(default)]
+    pub rendered_templates: BTreeMap<PathBuf, String>,
 }
 
 impl State {
@@ -89,6 +93,7 @@ impl State {
             heimdal_version: env!("CARGO_PKG_VERSION").to_string(),
             package_inventory: BTreeMap::new(),
             last_install_report: None,
+            rendered_templates: BTreeMap::new(),
         };
         state.save()?;
         Ok(state)

@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the check. Packages that something else still depends on are kept.
   `heimdal status --packages` lists what is waiting to be removed.
 
+### Changed
+
+- `heimdal apply` now exits non-zero when any package or template failed. It
+  still does everything else and saves its state first.
+- `apply` no longer overwrites a template's destination if that file wasn't
+  written by heimdal or was edited since; use `--force` or `--backup`.
+
 ### Fixed
 
 - `heimdal sync` (and therefore auto-sync) always failed with "Heimdal is
@@ -35,6 +42,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   could stop halfway with the new key already active. Such entries are now
   kept unchanged, and every file is processed.
 - The list of secret names is no longer overwritten when it can't be decrypted.
+
+### Security
+
+- Files rendered from templates that contain secrets are now readable only by
+  you, and never written through a symlink.
+- `apply --dry-run` and `template preview` no longer print secrets
+  (`template preview --show-secrets` does).
+- `apply --backup` saves originals in `~/.heimdal/backups` instead of inside
+  the dotfiles repo, where `heimdal commit --push` could publish them.
 
 ## [3.4.0] - 2026-11-01
 
