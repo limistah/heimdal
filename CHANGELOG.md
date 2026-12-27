@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `heimdal sync` (and therefore auto-sync) always failed with "Heimdal is
   already running": it took the process lock, then ran `apply`, which tried to
   take it again. It also no longer overwrites the state `apply` just saved.
+- `heimdal apply --force` and `--backup` could delete or move the source files
+  inside the dotfiles repo when a parent folder of the target was already a
+  link into it (e.g. `~/.config` linked, `.config/nvim` mapped), leaving a link
+  pointing at itself. Such targets now count as already linked, and heimdal
+  refuses to replace anything inside, or containing, the dotfiles repo.
 
 ## [3.4.0] - 2026-11-01
 
