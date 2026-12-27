@@ -23,7 +23,7 @@ jobs:
       - uses: mitchellh/vouch/action/manage-by-issue@d66fa29a64600490892131ad87597c30c91fcac4 # main
         with:
           repo: ${{ github.repository }}
-          issue-number: ${{ github.event.issue.number }}
+          issue-id: ${{ github.event.issue.number }}
           comment-id: ${{ github.event.comment.id }}
           vouched-file: VOUCHED.td
         env:
