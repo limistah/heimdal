@@ -1,5 +1,5 @@
 use crate::cli::StatusArgs;
-use crate::config::{load_config, resolve_profile, Profile};
+use crate::config::{find_config, load_config_file, resolve_profile, Profile};
 use crate::git::{GitRepo, GitStatus};
 use crate::state::State;
 use crate::utils::{info, success, warning};
@@ -53,14 +53,16 @@ pub fn run(args: StatusArgs) -> Result<()> {
 
     if args.packages {
         println!();
-        let config_path = crate::config::find_config(&state.dotfiles_path)?;
-        let config = load_config(&config_path)?;
+        let (file, config) = load_config_file(&find_config(&state.dotfiles_path)?)?;
         let profile = resolve_profile(&config, &state.active_profile)?;
         print_package_drift(&profile);
 
-        let pending = crate::prune::pending(&config, &state).remove;
+        let pending = crate::prune::pending(&file, &config, &state).remove;
         if !pending.is_empty() {
-            warning("Deleted from heimdal.yaml but still installed:");
+            warning(&format!(
+                "No longer in {}, but still installed:",
+                file.name()
+            ));
             for (field, pkg) in &pending {
                 info(&format!("  - {} ({})", pkg, field));
             }

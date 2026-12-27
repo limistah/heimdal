@@ -12,6 +12,8 @@
 //! - Nothing is removed while `heimdal.yaml` contains unrecognized keys: a
 //!   typo such as `homebrew_cask:` would otherwise look like every cask had
 //!   been deleted.
+//! - `heimdal.lua` can leave a package out on this machine only. A package
+//!   counts as deleted there once its name is gone from the file itself.
 //! - Uninstall commands are ones that refuse when another package still
 //!   depends on the target, rather than removing the dependents as well.
 
@@ -20,7 +22,7 @@ use std::io::IsTerminal;
 
 use colored::Colorize;
 
-use crate::config::{HeimdalConfig, PruneMode};
+use crate::config::{ConfigFile, HeimdalConfig, PruneMode};
 use crate::packages::{capture_stdout, install_one, InstallOutcome, WorkItem};
 use crate::state::{PackageInventoryEntry, State};
 
@@ -82,13 +84,22 @@ fn declared_names(config: &HeimdalConfig, field: &str) -> HashSet<String> {
         .collect()
 }
 
-/// Recorded packages no profile declares any more.
-pub fn undeclared(config: &HeimdalConfig, inventory: &Inventory) -> Vec<(String, String)> {
+/// Recorded packages no profile declares any more. `mentioned` are names to
+/// keep anyway; see [`ConfigFile::mentioned`].
+fn undeclared(
+    config: &HeimdalConfig,
+    mentioned: &HashSet<String>,
+    inventory: &Inventory,
+) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (field, entry) in inventory {
         let declared = declared_names(config, field);
         for id in &entry.identifiers {
-            if !declared.contains(bare_name(field, id)) {
+            // The bare name can appear without its tap or version.
+            let bare = bare_name(field, id);
+            let written =
+                mentioned.contains(id) || mentioned.iter().any(|m| bare_name(field, m) == bare);
+            if !declared.contains(bare) && !written {
                 out.push((field.clone(), id.clone()));
             }
         }
@@ -139,8 +150,8 @@ fn query_installed_for(undeclared: &[(String, String)]) -> Installed {
 }
 
 /// Packages deleted from the config that are still installed.
-pub fn pending(config: &HeimdalConfig, state: &State) -> PrunePlan {
-    let undeclared = undeclared(config, &state.package_inventory);
+pub fn pending(file: &ConfigFile, config: &HeimdalConfig, state: &State) -> PrunePlan {
+    let undeclared = undeclared(config, &file.mentioned(), &state.package_inventory);
     if undeclared.is_empty() {
         return PrunePlan::default();
     }
@@ -222,8 +233,8 @@ fn app_names(plan: &PrunePlan) -> HashMap<String, String> {
 /// Compare the record with the config and uninstall what was deleted.
 /// Updates `state`; the caller saves it.
 pub fn run(
+    file: &ConfigFile,
     config: &HeimdalConfig,
-    unknown: &[String],
     mode: PruneMode,
     dry_run: bool,
     stage: &crate::progress::StageBar,
@@ -235,16 +246,18 @@ pub fn run(
     if mode == PruneMode::Off {
         return outcome;
     }
-    let plan = pending(config, state);
+    let plan = pending(file, config, state);
     if plan == PrunePlan::default() {
         return outcome;
     }
 
+    let unknown = file.unknown_keys(config);
     if !unknown.is_empty() {
         stage.suspend(|| {
             warning(&format!(
-                "Not removing deleted packages: heimdal.yaml has unrecognized key(s): {}. \
+                "Not removing deleted packages: {} has unrecognized key(s): {}. \
                  Fix or remove them first.",
+                file.name(),
                 unknown.join(", ")
             ))
         });
@@ -258,8 +271,9 @@ pub fn run(
         for (_, id) in &plan.manual {
             stage.suspend(|| {
                 warning(&format!(
-                    "'{id}' was deleted from heimdal.yaml, but Go has no uninstall command. \
-                     Delete its binary from your Go bin directory."
+                    "'{id}' was deleted from {}, but Go has no uninstall command. \
+                     Delete its binary from your Go bin directory.",
+                    file.name()
                 ))
             });
         }
@@ -269,16 +283,16 @@ pub fn run(
     }
 
     let names = app_names(&plan);
-    const WHY: &str = "no longer in heimdal.yaml";
+    let why = &format!("no longer in {}", file.name());
     if dry_run {
         for item in &plan.remove {
-            stage.removed(&label(item, &names), WHY);
+            stage.removed(&label(item, &names), why);
         }
         return outcome;
     }
     let proceed = mode == PruneMode::Auto
         || stage.suspend(|| {
-            info("Still installed, but no longer in heimdal.yaml:");
+            info(&format!("Still installed, but {why}:"));
             for item in &plan.remove {
                 info(&format!("  {}", label(item, &names)));
             }
@@ -341,7 +355,7 @@ pub fn run(
                     stage.note(kept(&label(&key, &names)));
                     continue;
                 }
-                stage.removed(&label(&key, &names), WHY);
+                stage.removed(&label(&key, &names), why);
                 outcome.removed.push(key);
             } else if is_still_required(&message) {
                 refused.push((key, item));
@@ -414,7 +428,7 @@ profiles:
             ("apt", &["docker-ce"]),
             ("mas", &["42"]),
         ]);
-        assert!(undeclared(&config(BASE), &inv).is_empty());
+        assert!(undeclared(&config(BASE), &HashSet::new(), &inv).is_empty());
     }
 
     #[test]
@@ -424,8 +438,21 @@ profiles:
             ("homebrew_casks", &["codex"]),
         ]);
         assert_eq!(
-            undeclared(&config(BASE), &inv),
+            undeclared(&config(BASE), &HashSet::new(), &inv),
             pairs(&[("homebrew", "tmux"), ("homebrew_casks", "codex")])
+        );
+    }
+
+    #[test]
+    fn packages_a_lua_config_mentions_are_kept() {
+        let inv = inventory(&[
+            ("homebrew", &["awscli", "owner/tap/x", "tmux"]),
+            ("mas", &["7"]),
+        ]);
+        let text = "work and 'awscli', 'x', { id = 7 } -- 'tmux'";
+        assert_eq!(
+            undeclared(&config(BASE), &crate::lua_config::names_in(text), &inv),
+            pairs(&[("homebrew", "tmux")])
         );
     }
 
@@ -436,7 +463,7 @@ profiles:
             ("npm", &["typescript", "@scope/cli"]),
             ("go", &["example.com/x@v1"]),
         ]);
-        assert!(undeclared(&config(BASE), &inv).is_empty());
+        assert!(undeclared(&config(BASE), &HashSet::new(), &inv).is_empty());
     }
 
     #[test]

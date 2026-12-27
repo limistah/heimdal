@@ -8,6 +8,7 @@
 use crate::config::HeimdalConfig;
 use mlua::{Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, StdLib, Table, Value, VmState};
 use serde_yaml_ng::Value as Yaml;
+use std::collections::HashSet;
 use std::path::{Component, Path};
 
 const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
@@ -234,6 +235,87 @@ fn clean_value(lua: &Lua, v: Value, at: &str, depth: usize) -> anyhow::Result<(V
     })
 }
 
+/// Every name written in the Lua source `text`, outside comments: the words in
+/// its strings and code, such as `awscli` in `if work then add("awscli") end`.
+///
+/// This is how package removal tells a package that a condition left out on
+/// this machine, which is still written in the file, from one the user deleted.
+pub fn names_in(text: &str) -> HashSet<String> {
+    // Characters that appear in package names and ids of any manager.
+    let in_name = |c: char| c.is_alphanumeric() || "-_.@/+:".contains(c);
+    without_comments(text)
+        .split(|c| !in_name(c))
+        .filter(|w| !w.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// `text` with each comment replaced by a space.
+fn without_comments(text: &str) -> String {
+    /// The length of `[[`, `[=[`, ... at the start of `s`, if there is one.
+    fn long_open(s: &str) -> Option<usize> {
+        let level = s
+            .strip_prefix('[')?
+            .bytes()
+            .take_while(|b| *b == b'=')
+            .count();
+        s[1 + level..].starts_with('[').then_some(level + 2)
+    }
+    /// Where the long bracket at the start of `s` ends.
+    fn long_end(s: &str, open: usize) -> usize {
+        let close = format!("]{}]", "=".repeat(open - 2));
+        s[open..]
+            .find(&close)
+            .map_or(s.len(), |i| open + i + close.len())
+    }
+
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let len = if let Some(comment) = rest.strip_prefix("--") {
+            out.push(' ');
+            let end = match long_open(comment) {
+                Some(open) => long_end(comment, open),
+                None => comment.find('\n').unwrap_or(comment.len()),
+            };
+            rest = &comment[end..];
+            continue;
+        } else if let Some(open) = long_open(rest) {
+            long_end(rest, open)
+        } else if c == '"' || c == '\'' {
+            let mut escaped = false;
+            rest[1..]
+                .find(|x| {
+                    let ends = !escaped && (x == c || x == '\n');
+                    escaped = !escaped && x == '\\';
+                    ends
+                })
+                .map_or(rest.len(), |i| i + 2)
+        } else {
+            c.len_utf8()
+        };
+        out.push_str(&rest[..len]);
+        rest = &rest[len..];
+    }
+    out
+}
+
+/// `text` as a Lua string literal.
+pub fn quote(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c if c.is_ascii_control() => out.push_str(&format!("\\{:03}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// The part of a Lua error that helps the user, without the stack traceback.
 fn message(e: &mlua::Error) -> String {
     let text = match e {
@@ -426,5 +508,48 @@ profiles:
             get("dotfiles = { heimdal.exists('.config/a') and 'yes', heimdal.exists('no') and 'no' }"),
             ["yes"]
         );
+    }
+
+    #[test]
+    fn names_ignore_comments_but_not_strings() {
+        let names = names_in(
+            r#"
+            local a = "awscli" -- "commented"
+            --[[ "block" ]] add('owner/tap/ketch') --[==[ "deep" ]] "still" ]==]
+            local b = [[ long1
+              -- long2 ]]
+            local c = "a \" -- quoted" .. 'python@3.14'
+            mas = { { id = 803453959 } }
+            local dashes = "--not-a-comment"
+            "#,
+        );
+        for present in [
+            "awscli",
+            "owner/tap/ketch",
+            "long1",
+            "long2",
+            "quoted",
+            "python@3.14",
+            "803453959",
+            "--not-a-comment",
+        ] {
+            assert!(names.contains(present), "{present} missing: {names:?}");
+        }
+        for absent in ["commented", "block", "deep", "still"] {
+            assert!(!names.contains(absent), "{absent} found");
+        }
+        // Unfinished or odd input must not panic.
+        for odd in ["\"abc", "--[[", "[==", "'\\", "é--ü", "--"] {
+            names_in(odd);
+        }
+    }
+
+    #[test]
+    fn quote_round_trips() {
+        let lua = Lua::new();
+        for text in ["plain", "a \"b\" \\ c", "new\nline\r", "\u{1}2", "ünïcode"] {
+            let back: String = lua.load(format!("return {}", quote(text))).eval().unwrap();
+            assert_eq!(back, text);
+        }
     }
 }
