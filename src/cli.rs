@@ -358,9 +358,17 @@ pub enum AutoSyncCmd {
 #[derive(Subcommand)]
 pub enum KeyCmd {
     /// Generate a new random bifrost key and store it in the OS keychain
-    Gen,
+    Gen {
+        /// Replace an existing key; data encrypted with it becomes unreadable
+        #[arg(long)]
+        force: bool,
+    },
     /// Set an existing bifrost key — always prompted interactively to avoid shell history exposure
-    Set,
+    Set {
+        /// Replace an existing, different key
+        #[arg(long)]
+        force: bool,
+    },
     /// Print the current bifrost key as hex (for backup or copying to another machine)
     Show,
     /// Export key as a passphrase-protected base64url blob (safe to store anywhere)
@@ -369,6 +377,9 @@ pub enum KeyCmd {
     Import {
         /// The base64url blob. If omitted, prompted interactively.
         blob: Option<String>,
+        /// Replace an existing, different key
+        #[arg(long)]
+        force: bool,
     },
 }
 

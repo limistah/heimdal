@@ -27,6 +27,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   link into it (e.g. `~/.config` linked, `.config/nvim` mapped), leaving a link
   pointing at itself. Such targets now count as already linked, and heimdal
   refuses to replace anything inside, or containing, the dotfiles repo.
+- `heimdal key gen`, `key set` and `key import` silently replaced an existing
+  bifrost key, making history encrypted with it unreadable. They now refuse
+  unless given `--force`, and the replaced key is kept in the OS keychain as
+  `bifrost-previous`.
+- `heimdal history rekey` permanently dropped entries it couldn't decrypt, and
+  could stop halfway with the new key already active. Such entries are now
+  kept unchanged, and every file is processed.
+- The list of secret names is no longer overwritten when it can't be decrypted.
 
 ## [3.4.0] - 2026-11-01
 

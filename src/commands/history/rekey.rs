@@ -22,6 +22,8 @@ use std::path::PathBuf;
 ///
 /// After rekey completes, export the new key: `heimdal key export`.
 pub fn run() -> Result<()> {
+    // A background sync appending with the old key mid-rekey would lose entries.
+    let _lock = crate::lock::HeimdallLock::acquire()?;
     let state = crate::state::State::load()?;
 
     // --- Load old key material ---
@@ -46,7 +48,13 @@ pub fn run() -> Result<()> {
                 let entry = entry?;
                 let path = entry.path();
                 if path.extension().map(|e| e == "enc").unwrap_or(false) {
-                    let tmp = stage_rekey_file(&path, &old_history_key, &new_history_key)?;
+                    let (tmp, kept) = stage_rekey_file(&path, &old_history_key, &new_history_key)?;
+                    if kept > 0 {
+                        crate::utils::warning(&format!(
+                            "{}: kept {kept} entries this key can't decrypt, unchanged",
+                            path.file_name().unwrap_or_default().to_string_lossy()
+                        ));
+                    }
                     staged.push((tmp, path));
                 }
             }
@@ -80,8 +88,19 @@ pub fn run() -> Result<()> {
 
     // --- Commit: rename staged files over their originals ---
     let mut rekeyed = 0usize;
+    let mut failed = 0usize;
     for (tmp, final_path) in &staged {
-        std::fs::rename(tmp, final_path)?;
+        // The new key is already active, so carry on past a failure: stopping
+        // would strand the remaining files on the old key.
+        if let Err(e) = std::fs::rename(tmp, final_path) {
+            failed += 1;
+            crate::utils::warning(&format!(
+                "Could not replace {}: {e}. Its re-encrypted copy is {}",
+                final_path.display(),
+                tmp.display()
+            ));
+            continue;
+        }
         if final_path.extension().map(|e| e == "enc").unwrap_or(false)
             && final_path.parent() == Some(history_dir.as_path())
         {
@@ -93,32 +112,59 @@ pub fn run() -> Result<()> {
         }
     }
 
+    anyhow::ensure!(
+        failed == 0,
+        "{failed} file(s) could not be replaced; rename the copies listed above by hand"
+    );
     success(&format!(
         "Rekey complete: {} history file(s) re-encrypted.",
         rekeyed
     ));
-    crate::utils::info("Your old bifrost key is no longer valid.");
+    info("Your old key is kept in the OS keychain as 'bifrost-previous'.");
     crate::utils::info("Back up the new key now:  heimdal key export");
     Ok(())
 }
 
-/// Decrypt all entries in `path` with `old_key`, re-encrypt with `new_key`, and
-/// write the result to a temp file alongside `path`. Does NOT touch `path`
-/// itself — the caller renames the temp file into place once every file in
-/// the batch has staged successfully.
+/// Re-encrypt every line of `path` from `old_key` to `new_key` into a temp file
+/// alongside it, and return that file with the number of lines that `old_key`
+/// can't decrypt. Those are copied unchanged: they may belong to another
+/// machine's key, and dropping them would lose them for good. Does NOT touch
+/// `path` itself — the caller renames once the whole batch has staged.
 fn stage_rekey_file(
     path: &std::path::Path,
     old_key: &[u8; 32],
     new_key: &[u8; 32],
-) -> Result<PathBuf> {
-    let entries = crate::history::store::read_encrypted(path, old_key)?;
+) -> Result<(PathBuf, usize)> {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine;
+
+    let mut out = String::new();
+    let mut kept = 0;
+    for line in std::fs::read_to_string(path)?.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let plain = URL_SAFE_NO_PAD
+            .decode(line)
+            .ok()
+            .and_then(|blob| crate::crypto::decrypt(old_key, &blob).ok());
+        match plain {
+            Some(json) => {
+                out.push_str(&URL_SAFE_NO_PAD.encode(crate::crypto::encrypt(new_key, &json)?))
+            }
+            None => {
+                kept += 1;
+                out.push_str(line);
+            }
+        }
+        out.push('\n');
+    }
 
     let tmp = path.with_extension(format!("rekeying.{}", std::process::id()));
-    let _ = std::fs::remove_file(&tmp); // in case a previous failed run left one behind
-    for entry in &entries {
-        crate::history::store::append_encrypted(&tmp, entry, new_key)?;
-    }
-    Ok(tmp)
+    std::fs::write(&tmp, out)?;
+    crate::utils::restrict_file_permissions(&tmp)?;
+    Ok((tmp, kept))
 }
 
 /// Read the encrypted secrets manifest, decrypt with `old_key`, re-encrypt with
@@ -155,4 +201,41 @@ fn stage_rekey_manifest(
     let tmp = manifest_enc.with_extension(format!("rekeying.{}", std::process::id()));
     std::fs::write(&tmp, new_content.as_bytes())?;
     Ok(Some((tmp, manifest_enc)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::{store, HistoryEntry};
+
+    #[test]
+    fn rekey_keeps_lines_it_cannot_decrypt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.jsonl.enc");
+        let (old, other, new) = ([1u8; 32], [2u8; 32], [3u8; 32]);
+        for (cmd, key) in [("mine", &old), ("theirs", &other)] {
+            let entry = HistoryEntry {
+                ts: chrono::Utc::now(),
+                cmd: cmd.into(),
+                dir: "/".into(),
+                exit: 0,
+                host: "h".into(),
+                session: "s".into(),
+            };
+            store::append_encrypted(&path, &entry, key).unwrap();
+        }
+
+        let (tmp, kept) = stage_rekey_file(&path, &old, &new).unwrap();
+        assert_eq!(kept, 1);
+        assert_eq!(store::read_encrypted(&tmp, &new).unwrap()[0].cmd, "mine");
+        assert_eq!(
+            store::read_encrypted(&tmp, &other).unwrap()[0].cmd,
+            "theirs"
+        );
+
+        // Nothing decryptable still yields a file for the caller to rename.
+        let (tmp, kept) = stage_rekey_file(&path, &[9u8; 32], &new).unwrap();
+        assert_eq!(kept, 2);
+        assert!(tmp.exists());
+    }
 }
