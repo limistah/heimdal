@@ -1,10 +1,13 @@
 use heimdal::lock::HeimdallLock;
 use serial_test::serial;
 
+mod common;
+
 /// Test the lock lifecycle - acquire, hold, release
 #[test]
 #[serial]
 fn test_lock_lifecycle() {
+    common::isolate();
     // Clean up any existing lock
     let _ = HeimdallLock::force_unlock();
 
@@ -31,6 +34,7 @@ fn test_lock_lifecycle() {
 #[test]
 #[serial]
 fn test_concurrent_lock_prevention() {
+    common::isolate();
     // Clean up any existing lock
     let _ = HeimdallLock::force_unlock();
 
@@ -55,6 +59,7 @@ fn test_concurrent_lock_prevention() {
 #[test]
 #[serial]
 fn test_apply_command_will_use_locking() {
+    common::isolate();
     // This test serves as documentation that apply command should:
     // 1. Call HeimdallLock::acquire() at the start of run()
     // 2. Hold the lock for the duration of the operation
@@ -87,6 +92,7 @@ fn test_apply_command_will_use_locking() {
 #[test]
 #[serial]
 fn test_sync_command_will_use_locking() {
+    common::isolate();
     // This test serves as documentation that sync command should:
     // 1. Call HeimdallLock::acquire() at the start of run()
     // 2. Hold the lock for the duration of the operation
