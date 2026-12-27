@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-27
+
+**Before upgrading:** `apply` and `sync` now exit with an error when a package,
+dotfile or template fails, so scripts that ignored such failures may stop.
+`heimdal sync`, which failed every time since 3.1.0, works again; auto-sync, if
+enabled, will start applying changes.
+
 ### Added
 
 - `heimdal.lua`, a programmable alternative to `heimdal.yaml`: a Lua file that
@@ -24,16 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from when the hooks last succeeded.
 - `heimdal config convert` turns `heimdal.yaml` into `heimdal.lua`, keeping
   comments, after checking that both mean the same. `--preview` only prints it.
-
-## [3.5.0] - 2026-12-27
-
-**Before upgrading:** `apply` and `sync` now exit with an error when a package,
-dotfile or template fails, so scripts that ignored such failures may stop.
-`heimdal sync`, which failed every time since 3.1.0, works again; auto-sync, if
-enabled, will start applying changes.
-
-### Added
-
 - `heimdal apply` and `heimdal sync` now check for packages that were deleted
   from `heimdal.yaml` and uninstall them. Only packages heimdal itself has
   recorded are considered, and only once no profile declares them. By default
