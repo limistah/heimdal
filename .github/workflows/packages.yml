@@ -115,12 +115,12 @@ jobs:
       - name: Create RPM structure
         run: |
           mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-          mkdir -p ~/rpmbuild/BUILD/heimdal-${VERSION}/usr/local/bin
-          mkdir -p ~/rpmbuild/BUILD/heimdal-${VERSION}/usr/share/doc/heimdal
+          mkdir -p ~/rpmbuild/SOURCES/heimdal-${VERSION}/usr/local/bin
+          mkdir -p ~/rpmbuild/SOURCES/heimdal-${VERSION}/usr/share/doc/heimdal
           
-          cp heimdal ~/rpmbuild/BUILD/heimdal-${VERSION}/usr/local/bin/
-          chmod +x ~/rpmbuild/BUILD/heimdal-${VERSION}/usr/local/bin/heimdal
-          cp README.md LICENSE ~/rpmbuild/BUILD/heimdal-${VERSION}/usr/share/doc/heimdal/ 2>/dev/null || true
+          cp heimdal ~/rpmbuild/SOURCES/heimdal-${VERSION}/usr/local/bin/
+          chmod +x ~/rpmbuild/SOURCES/heimdal-${VERSION}/usr/local/bin/heimdal
+          cp README.md LICENSE ~/rpmbuild/SOURCES/heimdal-${VERSION}/usr/share/doc/heimdal/ 2>/dev/null || true
       
       - name: Create RPM spec file
         run: |
@@ -147,8 +147,8 @@ jobs:
           %install
           mkdir -p %{buildroot}/usr/local/bin
           mkdir -p %{buildroot}/usr/share/doc/heimdal
-          cp %{_builddir}/heimdal-${VERSION}/usr/local/bin/heimdal %{buildroot}/usr/local/bin/
-          cp %{_builddir}/heimdal-${VERSION}/usr/share/doc/heimdal/* %{buildroot}/usr/share/doc/heimdal/ 2>/dev/null || true
+          cp %{_sourcedir}/heimdal-${VERSION}/usr/local/bin/heimdal %{buildroot}/usr/local/bin/
+          cp %{_sourcedir}/heimdal-${VERSION}/usr/share/doc/heimdal/* %{buildroot}/usr/share/doc/heimdal/ 2>/dev/null || true
           
           %files
           /usr/local/bin/heimdal
@@ -243,7 +243,8 @@ jobs:
         run: |
           cd /home/builder/package
           sudo -u builder abuild -F -r
-          find /home/builder/packages -name "*.apk" -exec cp {} $GITHUB_WORKSPACE/ \;
+          # Where abuild puts packages depends on its version.
+          find /home/builder -name "heimdal-*.apk" -exec cp {} $GITHUB_WORKSPACE/ \;
           cd $GITHUB_WORKSPACE
           APK_FILE=$(ls heimdal-*.apk)
           echo "APK_FILE=${APK_FILE}" >> $GITHUB_ENV
