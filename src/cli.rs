@@ -68,6 +68,11 @@ pub enum Commands {
     Validate(ValidateArgs),
     /// Rollback to a previous state
     Rollback(RollbackArgs),
+    /// Work with the config file
+    Config {
+        #[command(subcommand)]
+        action: ConfigCmd,
+    },
     /// State management
     State {
         #[command(subcommand)]
@@ -449,5 +454,18 @@ pub enum DefaultsCmd {
     Sync {
         #[arg(short = 'n', long)]
         dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ConfigCmd {
+    /// Turn heimdal.yaml into heimdal.lua, a programmable config
+    Convert {
+        /// Path to the YAML config (default: the one in your dotfiles)
+        #[arg(short, long)]
+        config: Option<String>,
+        /// Print the result without changing anything
+        #[arg(long)]
+        preview: bool,
     },
 }

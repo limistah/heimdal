@@ -167,3 +167,25 @@ fn functions_are_only_for_hooks() {
         .failure()
         .stderr(contains("profiles.default.ignore[1] is a function"));
 }
+
+#[test]
+fn converts_yaml_and_keeps_working() {
+    let home = common::setup_home("default");
+    let yaml = home.child(".dotfiles/heimdal.yaml");
+    yaml.write_str("# mine\nheimdal:\n  version: \"1\"\nprofiles:\n  default:\n    dotfiles:\n      - .vimrc # vim\n")
+        .unwrap();
+    heimdal(&home, &["config", "convert", "--preview"])
+        .success()
+        .stdout(contains("\".vimrc\", -- vim"));
+    assert!(yaml.path().exists());
+
+    heimdal(&home, &["config", "convert"]).success();
+    assert!(!yaml.path().exists());
+    let backups = home.path().join(".heimdal/backups/.dotfiles");
+    assert_eq!(std::fs::read_dir(backups).unwrap().count(), 1);
+    heimdal(&home, &["apply"]).success();
+    assert!(home.path().join(".vimrc").is_symlink());
+    heimdal(&home, &["config", "convert"])
+        .failure()
+        .stderr(contains("already heimdal.lua"));
+}

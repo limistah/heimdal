@@ -46,6 +46,7 @@ static STOW_SKIP: &[&str] = &[
     ".heimdal",
     "heimdal.yaml",
     "heimdal.lua",
+    "heimdal.yaml.bak",
     ".stowrc",
     "README.md",
     "README",
