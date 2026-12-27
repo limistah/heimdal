@@ -15,6 +15,11 @@ use crate::utils::{get_verbosity, home_dir, Verbosity};
 
 pub fn run(args: ApplyArgs) -> Result<()> {
     let _lock = crate::lock::HeimdallLock::acquire()?;
+    run_locked(args)
+}
+
+/// `run` for callers that already hold the process lock, such as `sync`.
+pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
     let mut ctx = CommandContext::load()?;
 
     // Build progress: 5 stages. Use noop in quiet mode.

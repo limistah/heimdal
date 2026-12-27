@@ -44,8 +44,8 @@ pub fn run(args: SyncArgs) -> Result<()> {
         crate::commands::history::sync::run_sync(args.dry_run)?;
     }
 
-    // apply
-    crate::commands::apply::run(ApplyArgs {
+    // apply — `run_locked`, because this function already holds the lock
+    crate::commands::apply::run_locked(ApplyArgs {
         dry_run: args.dry_run,
         ..Default::default()
     })?;
@@ -59,7 +59,8 @@ pub fn run(args: SyncArgs) -> Result<()> {
     }
 
     if !args.dry_run {
-        let mut s = ctx.state;
+        // Reload: apply just saved its own changes, which `ctx` predates.
+        let mut s = crate::state::State::load()?;
         s.last_sync = Some(chrono::Utc::now());
         s.save()?;
     }
