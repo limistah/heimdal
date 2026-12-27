@@ -20,6 +20,22 @@ pub struct HeimdalConfig {
     pub defaults: Option<DefaultsConfig>,
     #[serde(default = "default_parallel_jobs")]
     pub parallel_jobs: usize,
+    /// What `apply`/`sync` do with packages deleted from this file.
+    #[serde(default)]
+    pub prune: PruneMode,
+}
+
+/// How to handle packages heimdal installed that are no longer declared.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PruneMode {
+    /// List them and ask before uninstalling. Without a terminal, only list.
+    #[default]
+    Ask,
+    /// Uninstall without asking.
+    Auto,
+    /// Never check.
+    Off,
 }
 
 fn default_parallel_jobs() -> usize {
@@ -618,6 +634,7 @@ pub fn create_minimal_config(path: &std::path::Path, profile_name: &str) -> anyh
         hooks: ProfileHooks::default(),
         defaults: None,
         parallel_jobs: default_parallel_jobs(),
+        prune: PruneMode::default(),
     };
 
     crate::utils::ensure_parent_exists(path)?;
@@ -660,6 +677,7 @@ mod tests {
             hooks: ProfileHooks::default(),
             defaults: None,
             parallel_jobs: 4,
+            prune: PruneMode::default(),
         };
 
         let resolved = resolve_profile(&config, "test").unwrap();
@@ -701,6 +719,7 @@ mod tests {
             hooks: ProfileHooks::default(),
             defaults: None,
             parallel_jobs: 4,
+            prune: PruneMode::default(),
         };
 
         let resolved = resolve_profile(&config, "test").unwrap();
@@ -747,6 +766,7 @@ mod tests {
             },
             defaults: None,
             parallel_jobs: 4,
+            prune: PruneMode::default(),
         };
 
         let resolved = resolve_profile(&config, "test").unwrap();
@@ -954,6 +974,7 @@ pip: [black]
             hooks: ProfileHooks::default(),
             defaults: None,
             parallel_jobs: 4,
+            prune: PruneMode::default(),
         };
 
         let resolved = resolve_profile(&config, "test").unwrap();
@@ -1016,6 +1037,7 @@ pip: [black]
             hooks: ProfileHooks::default(),
             defaults: None,
             parallel_jobs: 4,
+            prune: PruneMode::default(),
         };
 
         let errors = validate_config(&config);

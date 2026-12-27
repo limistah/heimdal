@@ -3,7 +3,7 @@ use colored::Colorize;
 use std::time::Instant;
 
 use crate::cli::ApplyArgs;
-use crate::config::CommandContext;
+use crate::config::{CommandContext, PruneMode};
 use crate::hooks::run_hooks;
 use crate::packages::install_for_profile;
 use crate::progress::ApplyProgress;
@@ -77,14 +77,35 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
     let t = Instant::now();
     let stage2 = progress.stage(2, "Installing packages");
     if !args.dotfiles_only {
-        let mut outcome = install_for_profile(
+        let mode = if args.no_prune {
+            PruneMode::Off
+        } else if args.prune {
+            PruneMode::Auto
+        } else {
+            ctx.config.prune
+        };
+        let yaml = std::fs::read_to_string(ctx.state.dotfiles_path.join("heimdal.yaml"))?;
+        // Before installing, so a package that moved between managers (say
+        // formula to cask) doesn't clash with its old copy.
+        let mut outcome = crate::prune::run(
+            &ctx.config,
+            &yaml,
+            mode,
+            args.dry_run,
+            &stage2,
+            &mut ctx.state,
+        );
+        if !args.dry_run {
+            ctx.state.save()?;
+        }
+        outcome.extend(install_for_profile(
             &ctx.profile,
             args.dry_run,
             &stage2,
             ctx.config.parallel_jobs,
             args.force,
             &mut ctx.state,
-        )?;
+        )?);
         // Language-toolchain installs (npm/cargo/go/gem/pip) are a separate
         // axis from OS-level packages — see `crate::toolchains` — but share
         // this same stage and its failure reporting.

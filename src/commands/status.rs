@@ -57,6 +57,15 @@ pub fn run(args: StatusArgs) -> Result<()> {
         let config = load_config(&config_path)?;
         let profile = resolve_profile(&config, &state.active_profile)?;
         print_package_drift(&profile);
+
+        let pending = crate::prune::pending(&config, &state).remove;
+        if !pending.is_empty() {
+            warning("Deleted from heimdal.yaml but still installed:");
+            for (field, pkg) in &pending {
+                info(&format!("  - {} ({})", pkg, field));
+            }
+            info("Run 'heimdal apply' to uninstall them.");
+        }
     }
 
     Ok(())

@@ -47,6 +47,8 @@ pub fn run(args: SyncArgs) -> Result<()> {
     // apply — `run_locked`, because this function already holds the lock
     crate::commands::apply::run_locked(ApplyArgs {
         dry_run: args.dry_run,
+        prune: args.prune,
+        no_prune: args.no_prune,
         ..Default::default()
     })?;
 

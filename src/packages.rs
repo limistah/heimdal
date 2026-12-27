@@ -104,7 +104,10 @@ pub struct InstallOutcome {
     pub installed: Vec<(String, String)>,
     /// `(manager_field, pkg)` skipped because they were already present.
     pub skipped: Vec<(String, String)>,
-    /// Installs that failed, with their error output.
+    /// `(manager_field, pkg)` uninstalled because they were deleted from the
+    /// config.
+    pub removed: Vec<(String, String)>,
+    /// Installs (and uninstalls) that failed, with their error output.
     pub failed: Vec<crate::progress::FailedPackage>,
 }
 
@@ -112,6 +115,7 @@ impl InstallOutcome {
     pub fn extend(&mut self, other: InstallOutcome) {
         self.installed.extend(other.installed);
         self.skipped.extend(other.skipped);
+        self.removed.extend(other.removed);
         self.failed.extend(other.failed);
     }
 }
@@ -350,8 +354,8 @@ pub(crate) struct WorkItem {
     pub(crate) needs_root: bool,
 }
 
-/// Install one package synchronously; returns an `InstallResult`.
-fn install_one(item: &WorkItem) -> InstallResult {
+/// Run one install (or, from `crate::prune`, uninstall) command synchronously.
+pub(crate) fn install_one(item: &WorkItem) -> InstallResult {
     let base = |success: bool, message: Option<String>, output: String| InstallResult {
         package: item.pkg.clone(),
         manager_field: item.manager_field.clone(),
@@ -473,7 +477,10 @@ fn manager_cmd(name: &str) -> (String, Vec<String>) {
 /// Extract the package list for a given manager field name from a `PackageMap`.
 /// Returns `(pkg, display_name)` pairs.  For most managers these are identical;
 /// for `mas` the pkg is the numeric App Store ID and display_name is the app name.
-fn get_manager_packages(field: &str, pkgs: &crate::config::PackageMap) -> Vec<(String, String)> {
+pub(crate) fn get_manager_packages(
+    field: &str,
+    pkgs: &crate::config::PackageMap,
+) -> Vec<(String, String)> {
     let ident = |p: &String| (p.clone(), p.clone());
     match field {
         "homebrew" => pkgs.homebrew.iter().map(ident).collect(),
@@ -573,6 +580,19 @@ pub(crate) fn run_parallel(
     (failures, successes)
 }
 
+/// Every OS package manager heimdal supports, available here or not.
+pub(crate) fn all_managers() -> Vec<Box<dyn PackageManager>> {
+    vec![
+        Box::new(Homebrew),
+        Box::new(HomebrewCask),
+        Box::new(Apt),
+        Box::new(Dnf),
+        Box::new(Pacman),
+        Box::new(Apk),
+        Box::new(Mas),
+    ]
+}
+
 pub fn detect_manager() -> Option<Box<dyn PackageManager>> {
     let managers: Vec<Box<dyn PackageManager>> = vec![
         Box::new(Homebrew),
@@ -593,16 +613,7 @@ pub fn detect_manager() -> Option<Box<dyn PackageManager>> {
 /// set of identifiers that manager reports as installed. A manager that
 /// isn't present on this machine is simply absent from the map.
 pub fn query_installed() -> HashMap<String, HashSet<String>> {
-    let managers: Vec<Box<dyn PackageManager>> = vec![
-        Box::new(Homebrew),
-        Box::new(HomebrewCask),
-        Box::new(Apt),
-        Box::new(Dnf),
-        Box::new(Pacman),
-        Box::new(Apk),
-        Box::new(Mas),
-    ];
-    managers
+    all_managers()
         .into_iter()
         .filter(|m| m.is_available())
         .map(|m| {
@@ -852,15 +863,7 @@ pub fn install_for_profile(
     force: bool,
     state: &mut crate::state::State,
 ) -> anyhow::Result<InstallOutcome> {
-    let managers: Vec<Box<dyn PackageManager>> = vec![
-        Box::new(Homebrew),
-        Box::new(HomebrewCask),
-        Box::new(Apt),
-        Box::new(Dnf),
-        Box::new(Pacman),
-        Box::new(Apk),
-        Box::new(Mas),
-    ];
+    let managers = all_managers();
 
     let (mut work, newly_tracked, skipped) =
         plan_work(&profile.packages, &managers, force, state, stage, dry_run);

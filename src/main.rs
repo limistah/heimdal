@@ -15,6 +15,7 @@ mod lock;
 mod packages;
 mod privilege;
 mod progress;
+mod prune;
 mod report;
 mod secrets;
 mod state;

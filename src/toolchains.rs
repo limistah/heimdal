@@ -225,6 +225,17 @@ impl ToolchainManager for Go {
 
 // ── Public interface ──────────────────────────────────────────────────────────
 
+/// Every toolchain manager heimdal supports, available here or not.
+pub(crate) fn all_managers() -> Vec<Box<dyn ToolchainManager>> {
+    vec![
+        Box::new(Npm),
+        Box::new(Cargo),
+        Box::new(Go),
+        Box::new(Gem),
+        Box::new(Pip),
+    ]
+}
+
 /// Returns `(cmd, args)` for a toolchain manager field name.
 fn toolchain_manager_cmd(field: &str) -> (String, Vec<String>) {
     match field {
@@ -244,7 +255,7 @@ fn toolchain_manager_cmd(field: &str) -> (String, Vec<String>) {
 /// `ToolchainMap`. Unlike `packages::get_manager_packages`, every entry here
 /// (across all five managers) is used verbatim as both the install-command
 /// argument and the display name — there's no mas-style id/name split.
-fn get_toolchain_packages(field: &str, tc: &crate::config::ToolchainMap) -> Vec<String> {
+pub(crate) fn get_toolchain_packages(field: &str, tc: &crate::config::ToolchainMap) -> Vec<String> {
     match field {
         "npm" => tc.npm.clone(),
         "cargo" => tc.cargo.clone(),
@@ -393,13 +404,7 @@ pub fn install_toolchains_for_profile(
     force: bool,
     state: &mut crate::state::State,
 ) -> anyhow::Result<crate::packages::InstallOutcome> {
-    let managers: Vec<Box<dyn ToolchainManager>> = vec![
-        Box::new(Npm),
-        Box::new(Cargo),
-        Box::new(Go),
-        Box::new(Gem),
-        Box::new(Pip),
-    ];
+    let managers = all_managers();
 
     let (work, newly_tracked, skipped) =
         plan_toolchain_work(&profile.toolchains, &managers, force, state, stage, dry_run)?;

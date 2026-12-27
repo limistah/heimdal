@@ -13,6 +13,7 @@ pub mod lock;
 pub mod packages;
 pub mod privilege;
 pub mod progress;
+pub mod prune;
 pub mod report;
 pub mod secrets;
 pub mod state;

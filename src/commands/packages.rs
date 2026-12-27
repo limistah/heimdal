@@ -77,6 +77,16 @@ pub fn format_report(report: &crate::report::InstallReport, failed_only: bool) -
                 ));
             }
         }
+        if !report.removed.is_empty() {
+            out.push_str(&format!(
+                "\n{} ({})\n",
+                "Removed".yellow().bold(),
+                report.removed.len()
+            ));
+            for e in &report.removed {
+                out.push_str(&format!("  - {} ({})\n", e.package, e.manager));
+            }
+        }
         if !report.skipped.is_empty() {
             out.push_str(&format!(
                 "\n{} ({})\n",
@@ -328,8 +338,8 @@ fn remove(pkg: &str, no_uninstall: bool) -> Result<()> {
         success(&format!("Removed '{}' from config", pkg));
         if !no_uninstall {
             warning(&format!(
-                "'{}' was removed from config but NOT uninstalled from your system. \
-                Run the appropriate uninstall command manually if needed.",
+                "'{}' is still installed. If heimdal installed it, the next \
+                'heimdal apply' will offer to uninstall it.",
                 pkg
             ));
         }
@@ -499,6 +509,7 @@ mod tests {
                 package: "ripgrep".into(),
             }],
             skipped: vec![],
+            removed: vec![],
             failed: vec![crate::report::FailedEntry {
                 manager: "apt".into(),
                 package: "curl".into(),
