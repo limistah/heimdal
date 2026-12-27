@@ -3,7 +3,7 @@
 use crate::defaults::diff::{DomainDiff, KeyDiff};
 use crate::utils::info;
 use colored::Colorize;
-use defaults_rs::PrefValue;
+use plist::Value;
 
 /// User's choice for resolving a domain conflict.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -16,13 +16,13 @@ pub enum Resolution {
     Skip,
 }
 
-/// Format a PrefValue for display (truncated for large values).
-pub fn format_pref_value(value: &PrefValue) -> String {
+/// Format a preference value for display (truncated for large values).
+pub fn format_pref_value(value: &Value) -> String {
     match value {
-        PrefValue::Boolean(b) => format!("{}", b),
-        PrefValue::Integer(i) => format!("{}", i),
-        PrefValue::Float(f) => format!("{:.4}", f),
-        PrefValue::String(s) => {
+        Value::Boolean(b) => format!("{}", b),
+        Value::Integer(i) => format!("{}", i),
+        Value::Real(f) => format!("{:.4}", f),
+        Value::String(s) => {
             if s.chars().count() > 50 {
                 let truncated: String = s.chars().take(47).collect();
                 format!("\"{}...\"", truncated)
@@ -30,13 +30,12 @@ pub fn format_pref_value(value: &PrefValue) -> String {
                 format!("\"{}\"", s)
             }
         }
-        PrefValue::Data(d) => format!("<data: {} bytes>", d.len()),
-        PrefValue::Date(ts) => format!("<date: {:.0}>", ts),
-        PrefValue::Array(arr) => format!("<array: {} items>", arr.len()),
-        PrefValue::Dictionary(dict) => format!("<dict: {} keys>", dict.len()),
-        PrefValue::Url(u) => format!("<url: {}>", u),
-        PrefValue::Uuid(u) => format!("<uuid: {}>", u),
-        PrefValue::Uid(u) => format!("<uid: {}>", u),
+        Value::Data(d) => format!("<data: {} bytes>", d.len()),
+        Value::Date(d) => format!("<date: {}>", d.to_xml_format()),
+        Value::Uid(u) => format!("<uid: {}>", u.get()),
+        Value::Array(arr) => format!("<array: {} items>", arr.len()),
+        Value::Dictionary(dict) => format!("<dict: {} keys>", dict.len()),
+        _ => "<unknown>".to_string(),
     }
 }
 
@@ -146,7 +145,6 @@ pub fn resolve_all(diffs: Vec<DomainDiff>) -> Vec<(String, Resolution)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     #[test]
     fn test_resolution_variants() {
@@ -157,38 +155,38 @@ mod tests {
 
     #[test]
     fn test_format_pref_value_bool() {
-        let formatted = format_pref_value(&PrefValue::Boolean(true));
+        let formatted = format_pref_value(&Value::Boolean(true));
         assert!(formatted.contains("true"));
     }
 
     #[test]
     fn test_format_pref_value_bool_false() {
-        let formatted = format_pref_value(&PrefValue::Boolean(false));
+        let formatted = format_pref_value(&Value::Boolean(false));
         assert!(formatted.contains("false"));
     }
 
     #[test]
     fn test_format_pref_value_string() {
-        let formatted = format_pref_value(&PrefValue::String("hello".to_string()));
+        let formatted = format_pref_value(&Value::String("hello".to_string()));
         assert!(formatted.contains("hello"));
     }
 
     #[test]
     fn test_format_pref_value_int() {
-        let formatted = format_pref_value(&PrefValue::Integer(42));
+        let formatted = format_pref_value(&Value::Integer(42.into()));
         assert!(formatted.contains("42"));
     }
 
     #[test]
     fn test_format_pref_value_float() {
-        let formatted = format_pref_value(&PrefValue::Float(2.5));
+        let formatted = format_pref_value(&Value::Real(2.5));
         assert!(formatted.contains("2.5"));
     }
 
     #[test]
     fn test_format_pref_value_long_string_truncated() {
         let long = "a".repeat(60);
-        let formatted = format_pref_value(&PrefValue::String(long));
+        let formatted = format_pref_value(&Value::String(long));
         assert!(formatted.contains("..."));
         // should be capped at < 60 chars visible + quotes + ellipsis
         assert!(formatted.len() < 60 + 10);
@@ -196,16 +194,16 @@ mod tests {
 
     #[test]
     fn test_format_pref_value_array() {
-        let arr = vec![PrefValue::Boolean(true), PrefValue::Integer(1)];
-        let formatted = format_pref_value(&PrefValue::Array(arr));
+        let arr = vec![Value::Boolean(true), Value::Integer(1.into())];
+        let formatted = format_pref_value(&Value::Array(arr));
         assert!(formatted.contains("2 items"));
     }
 
     #[test]
     fn test_format_pref_value_dict() {
-        let mut map = HashMap::new();
-        map.insert("key".to_string(), PrefValue::Boolean(true));
-        let formatted = format_pref_value(&PrefValue::Dictionary(map));
+        let mut map = plist::Dictionary::new();
+        map.insert("key".to_string(), Value::Boolean(true));
+        let formatted = format_pref_value(&Value::Dictionary(map));
         assert!(formatted.contains("1 keys"));
     }
 }

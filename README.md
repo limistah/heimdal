@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/limistah/heimdal)](https://github.com/limistah/heimdal/releases)
 [![Crates.io](https://img.shields.io/crates/v/heimdal)](https://crates.io/crates/heimdal)
 [![License](https://img.shields.io/github/license/limistah/heimdal)](LICENSE)
-[![Rust Version](https://img.shields.io/badge/rust-1.70%2B-blue.svg)](https://www.rust-lang.org)
+[![Rust Version](https://img.shields.io/badge/rust-1.88%2B-blue.svg)](https://www.rust-lang.org)
 [![Documentation](https://img.shields.io/badge/docs-wiki-blue)](https://github.com/limistah/heimdal/wiki)
 
 **A universal dotfile and system configuration manager built in Rust**

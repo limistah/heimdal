@@ -114,6 +114,9 @@ fn launchd_plist_path() -> Result<PathBuf> {
 fn enable_launchd(interval_secs: u64) -> Result<()> {
     let plist_path = launchd_plist_path()?;
     let heimdal_path = std::env::current_exe()?;
+    // Not /tmp: any local user could plant a symlink there under a known name.
+    let log = crate::report::logs_dir()?.join("autosync.log");
+    crate::utils::ensure_parent_exists(&log)?;
 
     let plist = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -132,14 +135,15 @@ fn enable_launchd(interval_secs: u64) -> Result<()> {
     <key>RunAtLoad</key>
     <false/>
     <key>StandardOutPath</key>
-    <string>/tmp/heimdal-autosync.log</string>
+    <string>{log}</string>
     <key>StandardErrorPath</key>
-    <string>/tmp/heimdal-autosync.log</string>
+    <string>{log}</string>
 </dict>
 </plist>"#,
         LAUNCHD_LABEL,
         heimdal_path.display(),
-        interval_secs
+        interval_secs,
+        log = log.display()
     );
 
     crate::utils::ensure_parent_exists(&plist_path)?;
