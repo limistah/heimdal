@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   written by heimdal or was edited since; use `--force` or `--backup`.
 - `heimdal validate` now fails on keys heimdal doesn't recognize (such as
   `homebrew_cask:`), and `apply` warns about them. They were silently ignored.
+- Building heimdal now needs Rust 1.88 or newer.
 
 ### Fixed
 
@@ -56,6 +57,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`template preview --show-secrets` does).
 - `apply --backup` saves originals in `~/.heimdal/backups` instead of inside
   the dotfiles repo, where `heimdal commit --push` could publish them.
+- Removed the `defaults-rs` dependency, which held `quick-xml` at a version
+  with two denial-of-service vulnerabilities (RUSTSEC-2026-0194 and
+  RUSTSEC-2026-0195). macOS defaults now go through the system's own `defaults`
+  command.
+- `install.sh` verifies the download against the release's checksums.
+- `Cargo.lock` is committed, so every build uses the same audited versions.
+- The macOS auto-sync log moved from `/tmp` to `~/.heimdal/logs/autosync.log`.
 
 ## [3.4.0] - 2026-11-01
 

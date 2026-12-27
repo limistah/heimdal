@@ -5,7 +5,6 @@ use crate::defaults::export::plist_path_for_domain;
 use crate::defaults::paths::get_defaults_dir;
 use crate::utils::{step, verbose};
 use anyhow::Result;
-use defaults_rs::{Domain, Preferences};
 use std::path::Path;
 
 /// Result of importing a single domain.
@@ -37,18 +36,7 @@ fn import_domain(domain: &str, defaults_dir: &Path, dry_run: bool) -> ImportResu
         };
     }
 
-    let path_str = match path.to_str() {
-        Some(s) => s,
-        None => {
-            return ImportResult {
-                domain: domain.to_string(),
-                success: false,
-                error: Some("import path contains non-UTF-8 characters".to_string()),
-            }
-        }
-    };
-
-    match Preferences::import(Domain::User(domain.to_string()), path_str) {
+    match crate::defaults::system::import(domain, &path) {
         Ok(()) => ImportResult {
             domain: domain.to_string(),
             success: true,

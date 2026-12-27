@@ -8,23 +8,16 @@ all-features = true
 # https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html
 db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
-# See .cargo/audit.toml for the justification — quick-xml is pulled in
-# transitively via defaults-rs 1.2.2 (latest release), which pins
-# `plist = "=1.7.4"` exactly, so no fix is available on our side yet.
-#
-# RUSTSEC-2025-0119: number_prefix (pulled in by indicatif, for progress-bar
-# byte-size formatting) is unmaintained with "no safe upgrade available" per
-# the advisory itself — not a vulnerability, and there's nothing to bump to.
-#
-# RUSTSEC-2024-0449: unsafe-libyaml (pulled in by serde_yaml_ng, our YAML
-# parser for heimdal.yaml) is unmaintained — the upstream repo is archived.
-# Informational, not a vulnerability; replacing it means migrating off
-# serde_yaml_ng, tracked separately.
+# All three are "unmaintained" notices, not vulnerabilities, and none has a
+# drop-in replacement:
+# - RUSTSEC-2025-0119: number_prefix, used by indicatif for progress bars.
+# - RUSTSEC-2024-0449: unsafe-libyaml, used by serde_yaml_ng for heimdal.yaml.
+# - RUSTSEC-2026-0543: chrono, used directly for timestamps. The suggested
+#   replacement is jiff; until then, only an actual vulnerability should fail CI.
 ignore = [
-    "RUSTSEC-2026-0195",
-    "RUSTSEC-2026-0194",
     "RUSTSEC-2025-0119",
     "RUSTSEC-2024-0449",
+    "RUSTSEC-2026-0543",
 ]
 
 [licenses]

@@ -31,6 +31,8 @@ mod import;
 mod paths;
 #[cfg(target_os = "macos")]
 mod resolve;
+#[cfg(target_os = "macos")]
+mod system;
 
 #[cfg(target_os = "macos")]
 pub use diff::{diff_all, diff_domain, DomainDiff, KeyDiff};

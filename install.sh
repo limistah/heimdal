@@ -51,6 +51,28 @@ else
     wget -qO "${TMP_DIR}/${ARTIFACT}.tar.gz" "$DOWNLOAD_URL"
 fi
 
+# Verify
+echo "Verifying checksum..."
+SUMS_URL="https://github.com/${REPO}/releases/download/${LATEST}/checksums.txt"
+if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "$SUMS_URL" -o "${TMP_DIR}/checksums.txt"
+else
+    wget -qO "${TMP_DIR}/checksums.txt" "$SUMS_URL"
+fi
+# Lines look like "<sha256>  [<folder>/]<file>".
+EXPECTED=$(awk -v f="${ARTIFACT}.tar.gz" '{ n = split($2, p, "/"); if (p[n] == f) print $1 }' "${TMP_DIR}/checksums.txt")
+if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL=$(sha256sum "${TMP_DIR}/${ARTIFACT}.tar.gz" | awk '{ print $1 }')
+else
+    ACTUAL=$(shasum -a 256 "${TMP_DIR}/${ARTIFACT}.tar.gz" | awk '{ print $1 }')
+fi
+if [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
+    echo "Error: checksum mismatch for ${ARTIFACT}.tar.gz, not installing" >&2
+    echo "  expected: ${EXPECTED:-none published}" >&2
+    echo "  actual:   ${ACTUAL}" >&2
+    exit 1
+fi
+
 # Extract
 tar -xzf "${TMP_DIR}/${ARTIFACT}.tar.gz" -C "${TMP_DIR}"
 
