@@ -309,6 +309,12 @@ pub struct ProfileHooks {
 #[serde(untagged)]
 pub enum HookEntry {
     Simple(String),
+    /// A function in `heimdal.lua`; see [`crate::lua_config::Program`].
+    Function {
+        lua_hook: usize,
+        /// Where it is defined, e.g. "heimdal.lua:12".
+        at: String,
+    },
     Full {
         command: String,
         #[serde(default)]
@@ -392,6 +398,8 @@ pub struct ConfigFile {
     /// Everything in the file, including keys heimdal doesn't know.
     raw: serde_yaml_ng::Value,
     text: String,
+    /// Keeps the hook functions of a Lua config callable.
+    pub program: Option<crate::lua_config::Program>,
 }
 
 impl ConfigFile {
@@ -438,17 +446,20 @@ pub fn load_config_file(path: &Path) -> anyhow::Result<(ConfigFile, HeimdalConfi
         ))
     })?;
     let parsed = if is_lua(path) {
-        crate::lua_config::load(&content, path).map_err(|e| e.to_string())
+        crate::lua_config::load(&content, path)
+            .map(|(config, raw, program)| (config, raw, Some(program)))
+            .map_err(|e| e.to_string())
     } else {
         serde_yaml_ng::from_str(&content)
-            .and_then(|config| Ok((config, serde_yaml_ng::from_str(&content)?)))
+            .and_then(|config| Ok((config, serde_yaml_ng::from_str(&content)?, None)))
             .map_err(|e| e.to_string())
     };
-    let (config, raw) = parsed.map_err(crate::error::HeimdallError::Config)?;
+    let (config, raw, program) = parsed.map_err(crate::error::HeimdallError::Config)?;
     let file = ConfigFile {
         path: path.to_owned(),
         raw,
         text: content,
+        program,
     };
     Ok((file, config))
 }

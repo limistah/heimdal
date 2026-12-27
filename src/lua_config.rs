@@ -16,9 +16,15 @@ const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 const MAX_INSTRUCTIONS: u32 = 50_000_000;
 const MAX_DEPTH: usize = 32;
 
-/// Run the config in `text`. Returns the config, and the table it came from
-/// with every key the user wrote, for finding typos.
-pub fn load(text: &str, path: &Path) -> anyhow::Result<(HeimdalConfig, Yaml)> {
+/// A loaded `heimdal.lua`, kept so that its hook functions can be called.
+pub struct Program {
+    pub(crate) lua: Lua,
+    pub(crate) hooks: Vec<Function>,
+}
+
+/// Run the config in `text`. Returns the config, the table it came from with
+/// every key the user wrote, for finding typos, and the program itself.
+pub fn load(text: &str, path: &Path) -> anyhow::Result<(HeimdalConfig, Yaml, Program)> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let dir = path.parent().unwrap_or(Path::new("."));
     let lua = sandbox(dir).map_err(|e| anyhow::anyhow!("{}", message(&e)))?;
@@ -37,7 +43,8 @@ pub fn load(text: &str, path: &Path) -> anyhow::Result<(HeimdalConfig, Yaml)> {
             value.type_name()
         );
     };
-    let (table, raw) = clean(&lua, &table, "", 0)?;
+    let mut hooks = Vec::new();
+    let (table, raw) = clean(&lua, &table, "", 0, &mut hooks)?;
     let config =
         serde_path_to_error::deserialize(mlua::serde::Deserializer::new(Value::Table(table)))
             .map_err(|e| {
@@ -47,7 +54,11 @@ pub fn load(text: &str, path: &Path) -> anyhow::Result<(HeimdalConfig, Yaml)> {
                     at => anyhow::anyhow!("{name}: {at}: {reason}"),
                 }
             })?;
-    Ok((config, raw))
+    // Hooks do real work, so the limits for loading don't apply to them.
+    lua.remove_hook();
+    lua.set_memory_limit(0)
+        .map_err(|e| anyhow::anyhow!("{}", message(&e)))?;
+    Ok((config, raw, Program { lua, hooks }))
 }
 
 fn sandbox(dir: &Path) -> mlua::Result<Lua> {
@@ -159,7 +170,13 @@ fn limit_time(lua: &Lua) {
 /// Copy `table`, dropping `false` from lists so that
 /// `{ "git", work and "awscli" }` works, and rejecting what would otherwise
 /// be lost or misread without a word.
-fn clean(lua: &Lua, table: &Table, at: &str, depth: usize) -> anyhow::Result<(Table, Yaml)> {
+fn clean(
+    lua: &Lua,
+    table: &Table,
+    at: &str,
+    depth: usize,
+    hooks: &mut Vec<Function>,
+) -> anyhow::Result<(Table, Yaml)> {
     let here = if at.is_empty() { "the config" } else { at };
     let lua_err = |e: mlua::Error| anyhow::anyhow!("{here}: {}", message(&e));
     anyhow::ensure!(
@@ -196,7 +213,7 @@ fn clean(lua: &Lua, table: &Table, at: &str, depth: usize) -> anyhow::Result<(Ta
             if matches!(v, Value::Boolean(false)) {
                 continue;
             }
-            let (v, r) = clean_value(lua, v, &format!("{at}[{i}]"), depth)?;
+            let (v, r) = clean_value(lua, v, &format!("{at}[{i}]"), depth, hooks)?;
             out.push(v).map_err(lua_err)?;
             raw.push(r);
         }
@@ -210,18 +227,43 @@ fn clean(lua: &Lua, table: &Table, at: &str, depth: usize) -> anyhow::Result<(Ta
         } else {
             format!("{at}.{k}")
         };
-        let (v, r) = clean_value(lua, v, &path, depth)?;
+        let (v, r) = clean_value(lua, v, &path, depth, hooks)?;
         out.set(k.as_str(), v).map_err(lua_err)?;
         raw.insert(Yaml::from(k), r);
     }
     Ok((out, Yaml::Mapping(raw)))
 }
 
-fn clean_value(lua: &Lua, v: Value, at: &str, depth: usize) -> anyhow::Result<(Value, Yaml)> {
+fn clean_value(
+    lua: &Lua,
+    v: Value,
+    at: &str,
+    depth: usize,
+    hooks: &mut Vec<Function>,
+) -> anyhow::Result<(Value, Yaml)> {
     Ok(match v {
         Value::Table(t) => {
-            let (t, raw) = clean(lua, &t, at, depth + 1)?;
+            let (t, raw) = clean(lua, &t, at, depth + 1, hooks)?;
             (Value::Table(t), raw)
+        }
+        // Stands in for the function in the config; see `HookEntry::Function`.
+        Value::Function(f) if is_hook(at) => {
+            let info = f.info();
+            let defined = format!(
+                "{}:{}",
+                info.short_src.unwrap_or_default(),
+                info.line_defined.unwrap_or_default()
+            );
+            let stand_in = || -> mlua::Result<(Value, Yaml)> {
+                let t = lua.create_table()?;
+                t.set("lua_hook", hooks.len())?;
+                t.set("at", defined)?;
+                let raw = lua.from_value(Value::Table(t.clone()))?;
+                Ok((Value::Table(t), raw))
+            };
+            let result = stand_in().map_err(|e| anyhow::anyhow!("{at}: {}", message(&e)))?;
+            hooks.push(f);
+            result
         }
         Value::Function(_) => {
             anyhow::bail!("{at} is a function. Did you forget to call it, as in `name()`?")
@@ -316,8 +358,21 @@ pub fn quote(text: &str) -> String {
     out
 }
 
+/// Whether `at` is an entry in a list of hooks, e.g.
+/// `profiles.work.hooks.post_apply[1]`.
+fn is_hook(at: &str) -> bool {
+    let list = at.strip_suffix(']').and_then(|s| s.rsplit_once('['));
+    let Some((list, _)) = list else { return false };
+    ["pre_apply", "post_apply", "pre_sync", "post_sync"]
+        .iter()
+        .any(|phase| {
+            list.strip_suffix(phase)
+                .is_some_and(|s| s == "hooks." || s.ends_with(".hooks."))
+        })
+}
+
 /// The part of a Lua error that helps the user, without the stack traceback.
-fn message(e: &mlua::Error) -> String {
+pub(crate) fn message(e: &mlua::Error) -> String {
     let text = match e {
         mlua::Error::CallbackError { cause, .. } => return message(cause),
         mlua::Error::RuntimeError(m) => m.clone(),
@@ -339,7 +394,7 @@ mod tests {
     use crate::config::{resolve_profile, HookEntry};
 
     fn run(text: &str) -> anyhow::Result<HeimdalConfig> {
-        load(text, Path::new("/nonexistent/heimdal.lua")).map(|(c, _)| c)
+        load(text, Path::new("/nonexistent/heimdal.lua")).map(|(c, _, _)| c)
     }
 
     fn err(text: &str) -> String {
@@ -491,7 +546,7 @@ profiles:
         }
         let file = dir.path().join("heimdal.lua");
         let get = |body: &str| {
-            let (c, _) = load(&with(body), &file).unwrap();
+            let (c, _, _) = load(&with(body), &file).unwrap();
             let entries = &c.profiles["work"].dotfiles;
             entries
                 .iter()

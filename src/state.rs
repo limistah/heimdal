@@ -48,6 +48,10 @@ pub struct State {
     /// file that no longer matches was edited by the user.
     #[serde(default)]
     pub rendered_templates: BTreeMap<PathBuf, String>,
+    /// For `run.changed(path)` in Lua hooks: `<phase>:<path>` to a hash of the
+    /// contents when the hooks of that phase last succeeded.
+    #[serde(default)]
+    pub hook_fingerprints: BTreeMap<String, String>,
 }
 
 impl State {
@@ -94,6 +98,7 @@ impl State {
             package_inventory: BTreeMap::new(),
             last_install_report: None,
             rendered_templates: BTreeMap::new(),
+            hook_fingerprints: BTreeMap::new(),
         };
         state.save()?;
         Ok(state)
