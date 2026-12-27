@@ -7,6 +7,90 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-27
+
+**Before upgrading:** `apply` and `sync` now exit with an error when a package,
+dotfile or template fails, so scripts that ignored such failures may stop.
+`heimdal sync`, which failed every time since 3.1.0, works again; auto-sync, if
+enabled, will start applying changes.
+
+### Added
+
+- `heimdal apply` and `heimdal sync` now check for packages that were deleted
+  from `heimdal.yaml` and uninstall them. Only packages heimdal itself has
+  recorded are considered, and only once no profile declares them. By default
+  it lists them and asks; set `prune: auto` in `heimdal.yaml` (or pass
+  `--prune`) to skip the question, or `prune: off` (`--no-prune`) to disable
+  the check. Packages that something else still depends on are kept.
+  `heimdal status --packages` lists what is waiting to be removed.
+
+### Changed
+
+- `heimdal apply` now exits non-zero when any package or template failed. It
+  still does everything else and saves its state first.
+- `apply` no longer overwrites a template's destination if that file wasn't
+  written by heimdal or was edited since; use `--force` or `--backup`.
+- `heimdal validate` now fails on keys heimdal doesn't recognize (such as
+  `homebrew_cask:`), and `apply` warns about them. They were silently ignored.
+- Building heimdal now needs Rust 1.88 or newer.
+- New output for `heimdal apply` and `sync`. It lists what changed, section by
+  section, then anything that needs your attention with its reason and the next
+  step, then a one-line summary. Things that were already fine are only counted
+  (`--verbose` lists them), and `--quiet` prints only problems.
+- After a dotfile conflict, `apply` now carries on with templates, so that all
+  problems are reported together. Post-apply hooks are skipped in that case.
+- Packages listed for another operating system no longer cause a warning.
+
+### Fixed
+
+- `heimdal sync` (and therefore auto-sync) always failed with "Heimdal is
+  already running": it took the process lock, then ran `apply`, which tried to
+  take it again. It also no longer overwrites the state `apply` just saved.
+- `heimdal apply --force` and `--backup` could delete or move the source files
+  inside the dotfiles repo when a parent folder of the target was already a
+  link into it (e.g. `~/.config` linked, `.config/nvim` mapped), leaving a link
+  pointing at itself. Such targets now count as already linked, and heimdal
+  refuses to replace anything inside, or containing, the dotfiles repo.
+- `heimdal key gen`, `key set` and `key import` silently replaced an existing
+  bifrost key, making history encrypted with it unreadable. They now refuse
+  unless given `--force`, and the replaced key is kept in the OS keychain as
+  `bifrost-previous`.
+- `heimdal history rekey` permanently dropped entries it couldn't decrypt, and
+  could stop halfway with the new key already active. Such entries are now
+  kept unchanged, and every file is processed.
+- The list of secret names is no longer overwritten when it can't be decrypted.
+- `packages add`/`remove` and `profile create`/`clone` keep the comments and
+  layout of `heimdal.yaml`. If a layout can't be edited in place, the original
+  is saved as `heimdal.yaml.bak` first.
+- The README's install commands pointed at a branch and an APT address that
+  don't exist. Releases now include the `.deb`, `.rpm` and `.apk` packages, whose
+  workflow never ran.
+- Releases fail early when the tag doesn't match the version in `Cargo.toml`,
+  as happened with v3.4.0 and v3.4.1.
+- Auto-sync through cron ran at the wrong times for intervals of an hour or
+  more. Intervals cron can't express are now rejected, and failures to install
+  the systemd timer or cron entry are reported.
+- `apply` repeated its step lines, and erased the warning itself, whenever
+  something printed a message while it was running.
+- `apply` printed nothing when its output was piped or logged, so auto-sync
+  logs were empty.
+
+### Security
+
+- Files rendered from templates that contain secrets are now readable only by
+  you, and never written through a symlink.
+- `apply --dry-run` and `template preview` no longer print secrets
+  (`template preview --show-secrets` does).
+- `apply --backup` saves originals in `~/.heimdal/backups` instead of inside
+  the dotfiles repo, where `heimdal commit --push` could publish them.
+- Removed the `defaults-rs` dependency, which held `quick-xml` at a version
+  with two denial-of-service vulnerabilities (RUSTSEC-2026-0194 and
+  RUSTSEC-2026-0195). macOS defaults now go through the system's own `defaults`
+  command.
+- `install.sh` verifies the download against the release's checksums.
+- `Cargo.lock` is committed, so every build uses the same audited versions.
+- The macOS auto-sync log moved from `/tmp` to `~/.heimdal/logs/autosync.log`.
+
 ## [3.4.0] - 2026-11-01
 
 ### Added

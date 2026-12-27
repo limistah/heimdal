@@ -2,6 +2,8 @@ use anyhow::Result;
 use heimdal::lock::HeimdallLock;
 use serial_test::serial;
 
+mod common;
+
 /// Helper to clean up test lock files - force unlock at start of each test
 fn cleanup_test_lock() {
     let _ = HeimdallLock::force_unlock();
@@ -10,6 +12,7 @@ fn cleanup_test_lock() {
 #[test]
 #[serial]
 fn test_acquire_lock_successfully() {
+    common::isolate();
     cleanup_test_lock();
 
     let lock = HeimdallLock::acquire();
@@ -21,6 +24,7 @@ fn test_acquire_lock_successfully() {
 #[test]
 #[serial]
 fn test_lock_file_contains_current_pid() -> Result<()> {
+    common::isolate();
     cleanup_test_lock();
 
     let _lock = HeimdallLock::acquire()?;
@@ -46,6 +50,7 @@ fn test_lock_file_contains_current_pid() -> Result<()> {
 #[test]
 #[serial]
 fn test_second_acquire_fails_with_already_locked() {
+    common::isolate();
     cleanup_test_lock();
 
     let _lock1 = HeimdallLock::acquire().expect("First lock should succeed");
@@ -65,6 +70,7 @@ fn test_second_acquire_fails_with_already_locked() {
 #[test]
 #[serial]
 fn test_release_removes_lock_file() -> Result<()> {
+    common::isolate();
     cleanup_test_lock();
 
     {
@@ -83,6 +89,7 @@ fn test_release_removes_lock_file() -> Result<()> {
 #[test]
 #[serial]
 fn test_stale_lock_cleanup() -> Result<()> {
+    common::isolate();
     cleanup_test_lock();
 
     // Create a fake stale lock with a dead PID
@@ -107,6 +114,7 @@ fn test_stale_lock_cleanup() -> Result<()> {
 #[test]
 #[serial]
 fn test_force_unlock() -> Result<()> {
+    common::isolate();
     cleanup_test_lock();
 
     let _lock = HeimdallLock::acquire()?;

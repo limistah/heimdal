@@ -194,13 +194,12 @@ impl GitRepo {
         Ok(())
     }
 
-    pub fn pull(&self, dry_run: bool) -> Result<()> {
-        if dry_run {
-            crate::utils::info("[dry-run] Would run: git pull --recurse-submodules");
-            return Ok(());
-        }
+    /// Pull, returning how many commits came in. The terminal stays attached,
+    /// so git and ssh can still ask for a password.
+    pub fn pull(&self) -> Result<usize> {
+        let before = self.head();
         let status = Command::new("git")
-            .args(["pull", "--recurse-submodules"])
+            .args(["pull", "--quiet", "--recurse-submodules"])
             .current_dir(&self.path)
             .status()
             .map_err(|e| crate::error::HeimdallError::Git(format!("Cannot run git: {}", e)))?;
@@ -211,7 +210,27 @@ impl GitRepo {
             )
             .into());
         }
-        Ok(())
+        let (Some(before), Some(after)) = (before, self.head()) else {
+            return Ok(0);
+        };
+        Ok(self
+            .stdout(&["rev-list", "--count", &format!("{before}..{after}")])
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0))
+    }
+
+    fn head(&self) -> Option<String> {
+        self.stdout(&["rev-parse", "--verify", "--quiet", "HEAD"])
+    }
+
+    fn stdout(&self, args: &[&str]) -> Option<String> {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&self.path)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())?;
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 
     /// Submodules declared in `.gitmodules` that haven't been checked out

@@ -1,31 +1,43 @@
 use anyhow::Result;
 use colored::Colorize;
-use std::time::Instant;
 
 use crate::cli::ApplyArgs;
-use crate::config::CommandContext;
+use crate::config::{CommandContext, PruneMode};
 use crate::hooks::run_hooks;
 use crate::packages::install_for_profile;
-use crate::progress::ApplyProgress;
+use crate::progress::{package_problems, tilde, ApplyProgress, Problem};
 use crate::symlink::{
     apply_mappings, apply_stow_walk, compile_ignore_patterns, ApplyContext, LinkResult,
 };
+use crate::templates::{render_file, RenderOptions, Rendered, NOT_OURS};
 use crate::toolchains::install_toolchains_for_profile;
-use crate::utils::{get_verbosity, home_dir, Verbosity};
+use crate::utils::{get_verbosity, home_dir, verbose, Verbosity};
 
 pub fn run(args: ApplyArgs) -> Result<()> {
     let _lock = crate::lock::HeimdallLock::acquire()?;
+    run_locked(args)
+}
+
+/// `run` for callers that already hold the process lock, such as `sync`.
+pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
     let mut ctx = CommandContext::load()?;
 
-    // Build progress: 5 stages. Use noop in quiet mode.
-    let progress = if get_verbosity() == Verbosity::Quiet {
+    let mut progress = if get_verbosity() == Verbosity::Quiet {
         ApplyProgress::noop()
     } else {
-        ApplyProgress::new(5)
+        ApplyProgress::new()
     };
 
+    let yaml = std::fs::read_to_string(ctx.state.dotfiles_path.join("heimdal.yaml"))?;
+    for key in crate::config::unknown_keys(&yaml, &ctx.config) {
+        progress.problem(Problem::warning(
+            format!("Unknown key '{key}' in heimdal.yaml"),
+            vec!["heimdal ignores it. Is it a typo?".to_string()],
+        ));
+    }
+
     if args.dry_run {
-        crate::utils::info("Dry-run mode — no changes will be made");
+        crate::utils::info("Preview: nothing will be changed");
     }
 
     // Dotfiles kept in git submodules (e.g. oh-my-zsh) must be checked out
@@ -59,44 +71,58 @@ pub fn run(args: ApplyArgs) -> Result<()> {
         ignore_patterns,
     };
 
-    // ── [1/5] Pre-apply hooks ────────────────────────────────────────────────
-    let t = Instant::now();
-    let stage1 = progress.stage(1, "Pre-apply hooks");
+    // ── Pre-apply hooks ──────────────────────────────────────────────────────
     if !args.packages_only {
-        let mut vp = stage1.hook_viewport();
-        run_hooks(&ctx.profile.hooks.pre_apply, args.dry_run, &stage1, &mut vp)?;
+        let stage = progress.stage("Pre-apply hooks");
+        run_hooks(&ctx.profile.hooks.pre_apply, args.dry_run, &stage)?;
     }
-    stage1.finish_success(t.elapsed());
 
-    // ── [2/5] Installing packages ────────────────────────────────────────────
-    let t = Instant::now();
-    let stage2 = progress.stage(2, "Installing packages");
+    // ── Packages ─────────────────────────────────────────────────────────────
     if !args.dotfiles_only {
-        let mut outcome = install_for_profile(
-            &ctx.profile,
+        let stage = progress.stage("Packages");
+        stage.set_message("checking what's installed");
+        let mode = if args.no_prune {
+            PruneMode::Off
+        } else if args.prune {
+            PruneMode::Auto
+        } else {
+            ctx.config.prune
+        };
+        // Before installing, so a package that moved between managers (say
+        // formula to cask) doesn't clash with its old copy.
+        let mut outcome = crate::prune::run(
+            &ctx.config,
+            &yaml,
+            mode,
             args.dry_run,
-            &stage2,
-            ctx.config.parallel_jobs,
-            args.force,
+            &stage,
             &mut ctx.state,
-        )?;
-        // Language-toolchain installs (npm/cargo/go/gem/pip) are a separate
-        // axis from OS-level packages — see `crate::toolchains` — but share
-        // this same stage and its failure reporting.
-        outcome.extend(install_toolchains_for_profile(
+        );
+        if !args.dry_run {
+            ctx.state.save()?;
+        }
+        outcome.extend(install_for_profile(
             &ctx.profile,
             args.dry_run,
-            &stage2,
+            &stage,
             ctx.config.parallel_jobs,
             args.force,
             &mut ctx.state,
         )?);
-        if outcome.failed.is_empty() {
-            stage2.finish_success(t.elapsed());
-        } else {
-            stage2.finish_warn(t.elapsed(), &outcome.failed);
-        }
+        // Language-toolchain installs (npm/cargo/go/gem/pip) are a separate
+        // axis from OS-level packages — see `crate::toolchains` — but belong
+        // to the same section and report.
+        outcome.extend(install_toolchains_for_profile(
+            &ctx.profile,
+            args.dry_run,
+            &stage,
+            ctx.config.parallel_jobs,
+            args.force,
+            &mut ctx.state,
+        )?);
+        progress.unchanged(outcome.skipped.len(), "package");
 
+        let mut log = None;
         if !args.dry_run {
             let mut report =
                 crate::report::InstallReport::from_outcome(&outcome, chrono::Utc::now());
@@ -106,112 +132,89 @@ pub fn run(args: ApplyArgs) -> Result<()> {
                 Ok(path) => report.log_path = Some(path),
                 Err(e) => crate::utils::warning(&format!("Could not write install log: {}", e)),
             }
-            // Separate short lines: StageBar::println clips to the terminal
-            // width, so one long line would cut off the log path.
-            stage2.println(format!("      {}", report.summary()));
-            if !outcome.failed.is_empty() {
-                stage2.println("      Details: heimdal packages report --failed");
-                if let Some(ref p) = report.log_path {
-                    stage2.println(format!("      Full log: {}", p.display()));
-                }
-            }
+            log = report.log_path.as_deref().map(tilde);
             ctx.state.last_install_report = Some(report);
             // Save now so the report (and inventory) survive a later stage
-            // bailing out, e.g. on a symlink conflict.
+            // bailing out.
             ctx.state.save()?;
         }
-    } else {
-        stage2.finish_success(t.elapsed());
+        for problem in package_problems(&outcome.failed, log.as_deref()) {
+            progress.problem(problem);
+        }
     }
 
-    // ── [3/5] Symlinks ───────────────────────────────────────────────────────
-    let t = Instant::now();
-    let stage3 = progress.stage(3, "Symlinks");
+    // ── Dotfiles: links, then templates ──────────────────────────────────────
+    let mut unlinked = false;
     if !args.packages_only {
-        let mut linked: u64 = 0;
-        let mut warnings: usize = 0;
-
-        let results = {
-            let mut on_result = |result: &LinkResult| {
-                match result {
-                    LinkResult::Created { .. }
-                    | LinkResult::AlreadyLinked { .. }
-                    | LinkResult::Backed { .. } => {
-                        linked += 1;
-                    }
-                    _ => {}
-                }
-                match result {
-                    LinkResult::Conflict { dest, reason } => {
-                        stage3.println(format!(
-                            "         {} conflict  {} — {}",
-                            "!".yellow(),
-                            dest.display(),
-                            reason
-                        ));
-                        warnings += 1;
-                    }
-                    LinkResult::Backed { dest, backup } => {
-                        stage3.println(format!(
-                            "         {} backed    {} → {}",
-                            "!".yellow(),
-                            dest.display(),
-                            backup.display()
-                        ));
-                        warnings += 1;
-                    }
-                    LinkResult::Skipped { dest, reason } => {
-                        stage3.println(format!(
-                            "         · skipped   {} — {}",
-                            dest.display(),
-                            reason
-                        ));
-                    }
-                    _ => {}
-                }
-                stage3.set_message(format!("{} linked", linked));
-            };
-
-            if ctx.profile.dotfiles.is_empty() {
-                apply_stow_walk(&apply_ctx, &mut on_result)?
-            } else {
-                apply_mappings(
-                    &apply_ctx,
-                    &ctx.profile.dotfiles,
-                    &ctx.state.active_profile,
-                    &mut on_result,
-                )?
+        let stage = progress.stage("Dotfiles");
+        let mut on_result = |result: &LinkResult| match result {
+            LinkResult::Created { dest, .. } => stage.added(&tilde(dest), ""),
+            LinkResult::Backed { dest, backup } => stage.changed(
+                &tilde(dest),
+                &format!("linked, original saved as {}", tilde(backup)),
+            ),
+            LinkResult::Conflict { dest, .. } => {
+                stage.println(format!("{} {}", "✗".red(), tilde(dest)))
+            }
+            LinkResult::AlreadyLinked { dest } => {
+                verbose(&format!("{} is already linked", tilde(dest)))
+            }
+            LinkResult::Skipped { dest, reason } => {
+                verbose(&format!("skipped {}: {reason}", tilde(dest)))
             }
         };
-
-        let conflicts: Vec<_> = results
+        let results = if ctx.profile.dotfiles.is_empty() {
+            apply_stow_walk(&apply_ctx, &mut on_result)?
+        } else {
+            apply_mappings(
+                &apply_ctx,
+                &ctx.profile.dotfiles,
+                &ctx.state.active_profile,
+                &mut on_result,
+            )?
+        };
+        let linked = results
             .iter()
-            .filter(|r| matches!(r, LinkResult::Conflict { .. }))
-            .collect();
-        if !conflicts.is_empty() {
-            anyhow::bail!(
-                "{} conflict(s) found. Use --force to overwrite or --backup to save originals.",
-                conflicts.len()
-            );
+            .filter(|r| matches!(r, LinkResult::AlreadyLinked { .. }))
+            .count();
+        progress.unchanged(linked, "dotfile");
+        for problem in link_problems(&results) {
+            unlinked |= problem.fatal;
+            progress.problem(problem);
         }
 
-        stage3.finish_with_counts(t.elapsed(), linked, warnings);
-    } else {
-        stage3.finish_success(t.elapsed());
-    }
-
-    // ── [4/5] Templates ──────────────────────────────────────────────────────
-    let t = Instant::now();
-    let stage4 = progress.stage(4, "Templates");
-    if !args.packages_only {
+        let mut unchanged_templates = 0;
         for tmpl in &ctx.profile.templates {
             let src = ctx.state.dotfiles_path.join(&tmpl.src);
             let dest = crate::utils::expand_path(&tmpl.dest);
-            let vars = crate::templates::build_vars(&tmpl.vars, "env");
-            if let Err(e) = crate::templates::render_file(&src, &dest, &vars, args.dry_run) {
-                crate::utils::warning(&format!("Template '{}' failed: {}", tmpl.src, e));
+            let opts = RenderOptions {
+                dry_run: args.dry_run,
+                force: args.force,
+                backup: args.backup,
+                home_dir: &apply_ctx.home_dir,
+            };
+            let rendered = &mut ctx.state.rendered_templates;
+            let name = tilde(&dest);
+            match render_file(&src, &dest, &tmpl.vars, opts, rendered) {
+                Ok(Rendered::Created) => stage.added(&name, "from template"),
+                Ok(Rendered::Updated) => stage.changed(&name, "updated from template"),
+                Ok(Rendered::Unchanged) => unchanged_templates += 1,
+                Ok(Rendered::NotCompared) => {
+                    stage.note(format!("{name} has secrets, so it isn't compared here"))
+                }
+                Err(e) => {
+                    stage.println(format!("{} {name}", "✗".red()));
+                    let reason = e.to_string();
+                    progress.problem(if reason == NOT_OURS {
+                        Problem::error(format!("{name} {reason}"), replace_hints())
+                    } else {
+                        Problem::error(format!("{name} (from {})", tmpl.src), vec![reason])
+                    });
+                }
             }
         }
+        progress.unchanged(unchanged_templates, "template");
+
         #[cfg(target_os = "macos")]
         if let Some(ref defaults_config) = ctx.config.defaults {
             if defaults_config.enabled {
@@ -225,28 +228,75 @@ pub fn run(args: ApplyArgs) -> Result<()> {
             }
         }
     }
-    stage4.finish_success(t.elapsed());
 
-    // ── [5/5] Post-apply hooks ───────────────────────────────────────────────
-    let t = Instant::now();
-    let stage5 = progress.stage(5, "Post-apply hooks");
-    if !args.packages_only {
-        let mut vp = stage5.hook_viewport();
-        run_hooks(
-            &ctx.profile.hooks.post_apply,
-            args.dry_run,
-            &stage5,
-            &mut vp,
-        )?;
+    // ── Post-apply hooks ─────────────────────────────────────────────────────
+    let hooks = &ctx.profile.hooks.post_apply;
+    if !args.packages_only && !hooks.is_empty() {
+        let stage = progress.stage("Post-apply hooks");
+        if unlinked {
+            // They may rely on a dotfile that isn't there.
+            stage.note("not run, because some dotfiles couldn't be linked");
+        } else {
+            run_hooks(hooks, args.dry_run, &stage)?;
+        }
     }
-    stage5.finish_success(t.elapsed());
 
-    // Persist state timestamp
     if !args.dry_run {
         let mut s = ctx.state;
         s.last_apply = Some(chrono::Utc::now());
         s.save()?;
     }
 
-    Ok(())
+    // Everything that could be done was, and is saved. This still fails if
+    // there were errors, so scripts and auto-sync can tell.
+    progress.finish(args.dry_run)
+}
+
+fn replace_hints() -> Vec<String> {
+    vec![
+        "Keep a copy and replace it:  heimdal apply --backup".to_string(),
+        "Replace it:                  heimdal apply --force".to_string(),
+    ]
+}
+
+/// Dotfiles that couldn't be linked. Those with the same remedy are one problem.
+fn link_problems(results: &[LinkResult]) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    let mut existing = Vec::new();
+    for r in results {
+        match r {
+            LinkResult::Conflict {
+                dest,
+                replaceable: true,
+                ..
+            } => existing.push(tilde(dest)),
+            LinkResult::Conflict { dest, reason, .. } => {
+                problems.push(Problem::error(tilde(dest), vec![reason.clone()]))
+            }
+            // A missing or unsafe source, as opposed to one that is filtered out.
+            LinkResult::Skipped { dest, reason } if reason.starts_with("source") => {
+                problems.push(Problem::warning(tilde(dest), vec![reason.clone()]))
+            }
+            _ => {}
+        }
+    }
+    match existing.as_slice() {
+        [] => {}
+        [one] => problems.push(Problem::error(
+            format!("{one} already exists and isn't linked to your dotfiles"),
+            replace_hints(),
+        )),
+        many => {
+            let mut details = vec![many.join(", ")];
+            details.extend(replace_hints());
+            problems.push(Problem::error(
+                format!(
+                    "{} files already exist and aren't linked to your dotfiles",
+                    many.len()
+                ),
+                details,
+            ));
+        }
+    }
+    problems
 }

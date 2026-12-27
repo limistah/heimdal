@@ -1,6 +1,7 @@
 mod cli;
 mod commands;
 mod config;
+mod config_edit;
 mod crypto;
 // The defaults module is only built on macOS.
 #[cfg(target_os = "macos")]
@@ -15,6 +16,7 @@ mod lock;
 mod packages;
 mod privilege;
 mod progress;
+mod prune;
 mod report;
 mod secrets;
 mod state;

@@ -36,6 +36,8 @@ pub enum LinkResult {
     Conflict {
         dest: PathBuf,
         reason: String,
+        /// Whether `--force` or `--backup` would resolve it.
+        replaceable: bool,
     },
 }
 
@@ -94,10 +96,6 @@ pub fn apply_mappings(
             DotfileEntry::Simple(s) => (s.as_str(), format!("~/{}", s), None),
             DotfileEntry::Mapped(m) => (m.source.as_str(), m.target.clone(), m.when.clone()),
         };
-
-        if crate::utils::get_verbosity() == crate::utils::Verbosity::Verbose {
-            verbose(&format!("Processing entry: {} → {}", src_rel, dest_str));
-        }
 
         // Check ignore patterns first
         let src_rel_path = Path::new(src_rel);
@@ -286,6 +284,38 @@ fn stow_walk_dir(
     Ok(results)
 }
 
+/// Where `--backup` moves `dest`: `~/.heimdal/backups`, mirroring its path
+/// relative to home, with a timestamp. Kept out of the dotfiles repo, where
+/// `heimdal commit` would publish the user's original files.
+pub fn backup_path(dest: &Path, home_dir: &Path) -> PathBuf {
+    let rel = dest
+        .strip_prefix(home_dir)
+        .unwrap_or_else(|_| Path::new(dest.file_name().unwrap_or_default()));
+    let name = rel.file_name().and_then(|n| n.to_str()).unwrap_or("backup");
+    home_dir
+        .join(".heimdal")
+        .join("backups")
+        .join(rel)
+        .with_file_name(format!("{name}.{}", Utc::now().format("%Y%m%dT%H%M%SZ")))
+}
+
+/// Why replacing `dest` would damage the dotfiles repo itself, if it would.
+/// `dest`'s own final symlink isn't followed: replacing a link is harmless.
+fn overlaps_dotfiles(dest: &Path, dotfiles_dir: &Path) -> Option<String> {
+    let repo = dotfiles_dir.canonicalize().ok()?;
+    let real_dest = dest.parent()?.canonicalize().ok()?.join(dest.file_name()?);
+    if real_dest.starts_with(&repo) {
+        Some(format!(
+            "really {} in your dotfiles repo, through a linked parent folder; not replacing it",
+            real_dest.display()
+        ))
+    } else if repo.starts_with(&real_dest) {
+        Some("contains your dotfiles repo; not replacing it".to_string())
+    } else {
+        None
+    }
+}
+
 pub fn link_one(src: &Path, dest: &Path, ctx: &ApplyContext) -> Result<LinkResult> {
     if !src.exists() {
         return Ok(LinkResult::Skipped {
@@ -307,6 +337,23 @@ pub fn link_one(src: &Path, dest: &Path, ctx: &ApplyContext) -> Result<LinkResul
 
     // Conflict: dest exists (as a real file/dir or wrong symlink)
     if dest.exists() || dest.is_symlink() {
+        // Same file by another route: a parent of dest is already a link into
+        // the dotfiles repo, or dest is a relative link (as GNU Stow makes).
+        if let (Ok(d), Ok(s)) = (dest.canonicalize(), src.canonicalize()) {
+            if d == s {
+                return Ok(LinkResult::AlreadyLinked {
+                    dest: dest.to_owned(),
+                });
+            }
+        }
+        // --force and --backup would destroy the user's source files here.
+        if let Some(reason) = overlaps_dotfiles(dest, &ctx.dotfiles_dir) {
+            return Ok(LinkResult::Conflict {
+                dest: dest.to_owned(),
+                reason,
+                replaceable: false,
+            });
+        }
         if ctx.force {
             if !ctx.dry_run {
                 if dest.is_dir() && !dest.is_symlink() {
@@ -317,32 +364,7 @@ pub fn link_one(src: &Path, dest: &Path, ctx: &ApplyContext) -> Result<LinkResul
             }
             // fall through to create symlink
         } else if ctx.backup {
-            let backup_dir = ctx.dotfiles_dir.join(".heimdal").join("backups");
-            let ts = Utc::now().format("%Y%m%dT%H%M%SZ");
-
-            // Compute relative path from home_dir to preserve directory structure in backups
-            let rel_path = dest.strip_prefix(&ctx.home_dir).unwrap_or_else(|_| {
-                // Fallback: just use the file name if dest isn't under home_dir
-                Path::new(dest.file_name().unwrap_or_default())
-            });
-
-            // Mirror the relative path structure in backups, appending timestamp
-            let backup_file_name = format!(
-                "{}.{}",
-                rel_path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("backup"),
-                ts
-            );
-
-            let backup = if let Some(parent) = rel_path.parent() {
-                // Nested path: preserve parent structure
-                backup_dir.join(parent).join(&backup_file_name)
-            } else {
-                // Top-level file
-                backup_dir.join(&backup_file_name)
-            };
+            let backup = backup_path(dest, &ctx.home_dir);
 
             if ctx.dry_run {
                 // In dry-run, show what would happen but don't actually do it
@@ -365,6 +387,7 @@ pub fn link_one(src: &Path, dest: &Path, ctx: &ApplyContext) -> Result<LinkResul
                 dest: dest.to_owned(),
                 reason: "file exists. Use --force to overwrite or --backup to save original"
                     .to_string(),
+                replaceable: true,
             });
         }
     }
@@ -549,7 +572,9 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let src = tmp.path().join("dotfile");
         std::fs::write(&src, "data").unwrap();
-        let dest = tmp.path().join("linked");
+        // Outside the dotfiles dir, which link_one refuses to modify.
+        let home = TempDir::new().unwrap();
+        let dest = home.path().join("linked");
         std::fs::write(&dest, "existing").unwrap();
         let r = link_one(&src, &dest, &ctx(&tmp, false, true, false)).unwrap();
         assert!(matches!(r, LinkResult::Created { .. }));
@@ -562,7 +587,9 @@ mod tests {
         std::fs::create_dir_all(tmp.path().join(".heimdal").join("backups")).unwrap();
         let src = tmp.path().join("dotfile");
         std::fs::write(&src, "data").unwrap();
-        let dest = tmp.path().join("linked");
+        // Outside the dotfiles dir, which link_one refuses to modify.
+        let home = TempDir::new().unwrap();
+        let dest = home.path().join("linked");
         std::fs::write(&dest, "original").unwrap();
         let r = link_one(&src, &dest, &ctx(&tmp, false, false, true)).unwrap();
         assert!(matches!(r, LinkResult::Backed { .. }));

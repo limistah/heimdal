@@ -127,3 +127,75 @@ fn test_template_system_vars_available() {
     assert!(sys_vars.contains_key("os"), "missing os");
     assert!(sys_vars.contains_key("home"), "missing home");
 }
+
+fn apply(home: &TempDir, args: &[&str]) -> assert_cmd::assert::Assert {
+    Command::cargo_bin("heimdal")
+        .unwrap()
+        .arg("apply")
+        .args(args)
+        .env("HOME", home.path())
+        .assert()
+}
+
+#[test]
+fn template_never_silently_replaces_a_users_file() {
+    let home = setup_home_with_template();
+    let out = home.child(".gitconfig");
+    out.write_str("mine").unwrap();
+
+    apply(&home, &[])
+        .failure()
+        .stderr(predicate::str::contains("changes heimdal didn't make"));
+    out.assert("mine");
+
+    apply(&home, &["--backup"]).success();
+    out.assert(predicate::str::contains("Test User"));
+    let backups = std::fs::read_dir(home.path().join(".heimdal/backups")).unwrap();
+    assert_eq!(backups.count(), 1);
+
+    // heimdal's own output is replaced freely when the template changes...
+    home.child(".dotfiles/.gitconfig.tmpl")
+        .write_str("changed {{ name }}")
+        .unwrap();
+    apply(&home, &[]).success();
+    out.assert("changed Test User");
+
+    // ...until the user edits it.
+    out.write_str("edited").unwrap();
+    apply(&home, &[]).failure();
+    out.assert("edited");
+    apply(&home, &["--force"]).success();
+    out.assert("changed Test User");
+}
+
+#[test]
+fn missing_template_makes_apply_fail() {
+    let home = setup_home_with_template();
+    std::fs::remove_file(home.path().join(".dotfiles/.gitconfig.tmpl")).unwrap();
+    apply(&home, &[])
+        .failure()
+        .stderr(predicate::str::contains("1 problem"));
+}
+
+#[test]
+fn dry_run_and_preview_hide_secrets() {
+    let home = setup_home_with_template();
+    home.child(".dotfiles/.gitconfig.tmpl")
+        .write_str("a={{ secret:tok }} b={{ env.MY_API_TOKEN }}")
+        .unwrap();
+    for args in [
+        &["apply", "--dry-run", "--verbose"][..],
+        &["template", "preview", ".gitconfig.tmpl"][..],
+    ] {
+        Command::cargo_bin("heimdal")
+            .unwrap()
+            .args(args)
+            .env("HOME", home.path())
+            .env("MY_API_TOKEN", "hunter2")
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("<secret:tok>"))
+            .stdout(predicate::str::contains("<env.MY_API_TOKEN>"))
+            .stdout(predicate::str::contains("hunter2").not());
+    }
+}

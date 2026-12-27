@@ -5,6 +5,7 @@ use anyhow::Result;
 use std::io::BufRead;
 
 pub fn run() -> Result<()> {
+    let _lock = crate::lock::HeimdallLock::acquire()?;
     run_sync(false)
 }
 

@@ -4,7 +4,7 @@ use crate::config::DefaultsConfig;
 use crate::defaults::export::plist_path_for_domain;
 use crate::defaults::paths::get_defaults_dir;
 use anyhow::Result;
-use defaults_rs::{Domain, PrefValue, Preferences};
+use plist::Value;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -12,14 +12,11 @@ use std::path::Path;
 #[derive(Debug, Clone, PartialEq)]
 pub enum KeyDiff {
     /// Key exists only in local (system)
-    OnlyLocal(PrefValue),
+    OnlyLocal(Value),
     /// Key exists only in dotfiles
-    OnlyDotfiles(PrefValue),
+    OnlyDotfiles(Value),
     /// Key exists in both but values differ
-    Changed {
-        local: PrefValue,
-        dotfiles: PrefValue,
-    },
+    Changed { local: Value, dotfiles: Value },
 }
 
 /// All differences for a single domain.
@@ -41,40 +38,12 @@ impl DomainDiff {
     }
 }
 
-/// Read a plist file and return it as a HashMap of key -> plist::Value.
-fn read_plist_file(path: &Path) -> Result<HashMap<String, plist::Value>> {
-    let value = plist::Value::from_file(path)?;
+/// Read a plist file and return it as a HashMap of key -> Value.
+fn read_plist_file(path: &Path) -> Result<HashMap<String, Value>> {
+    let value = Value::from_file(path)?;
     match value {
-        plist::Value::Dictionary(dict) => Ok(dict.into_iter().collect()),
+        Value::Dictionary(dict) => Ok(dict.into_iter().collect()),
         _ => Ok(HashMap::new()),
-    }
-}
-
-/// Convert a plist::Value to a defaults_rs::PrefValue for comparison.
-fn plist_to_prefvalue(value: &plist::Value) -> PrefValue {
-    match value {
-        plist::Value::Boolean(b) => PrefValue::Boolean(*b),
-        plist::Value::Integer(i) => PrefValue::Integer(i.as_signed().unwrap_or(0)),
-        plist::Value::Real(f) => PrefValue::Float(*f),
-        plist::Value::String(s) => PrefValue::String(s.clone()),
-        plist::Value::Data(d) => PrefValue::Data(d.clone().into()),
-        plist::Value::Date(d) => {
-            use std::time::{SystemTime, UNIX_EPOCH};
-            let system_time = SystemTime::from(*d);
-            let unix_secs = system_time
-                .duration_since(UNIX_EPOCH)
-                .map(|dur| dur.as_secs_f64())
-                .unwrap_or(0.0);
-            // Apple epoch starts Jan 1, 2001 (978307200 seconds after Unix epoch)
-            PrefValue::Date(unix_secs - 978_307_200.0)
-        }
-        plist::Value::Array(arr) => PrefValue::Array(arr.iter().map(plist_to_prefvalue).collect()),
-        plist::Value::Dictionary(dict) => PrefValue::Dictionary(
-            dict.iter()
-                .map(|(k, v)| (k.clone(), plist_to_prefvalue(v)))
-                .collect(),
-        ),
-        _ => PrefValue::String("<unknown>".to_string()),
     }
 }
 
@@ -88,21 +57,16 @@ pub fn diff_domain(
     let plist_path = plist_path_for_domain(&defaults_dir, domain);
 
     // Read dotfiles version (may not exist)
-    let dotfiles_data: HashMap<String, PrefValue> = if plist_path.exists() {
+    let dotfiles_data = if plist_path.exists() {
         read_plist_file(&plist_path)?
-            .into_iter()
-            .map(|(k, v)| (k, plist_to_prefvalue(&v)))
-            .collect()
     } else {
         HashMap::new()
     };
 
     // Read local system version
-    let local_data: HashMap<String, PrefValue> =
-        match Preferences::read_domain(Domain::User(domain.to_string())) {
-            Ok(PrefValue::Dictionary(dict)) => dict,
-            _ => HashMap::new(),
-        };
+    let local_data: HashMap<String, Value> = crate::defaults::system::read_domain(domain)
+        .map(|dict| dict.into_iter().collect())
+        .unwrap_or_default();
 
     // Collect all unique keys from both sources
     let all_keys: std::collections::HashSet<&String> =
@@ -183,8 +147,8 @@ mod tests {
         keys.insert(
             "autohide".to_string(),
             KeyDiff::Changed {
-                local: PrefValue::Boolean(true),
-                dotfiles: PrefValue::Boolean(false),
+                local: Value::Boolean(true),
+                dotfiles: Value::Boolean(false),
             },
         );
         let diff = DomainDiff {
@@ -200,7 +164,7 @@ mod tests {
         let mut keys = HashMap::new();
         keys.insert(
             "newkey".to_string(),
-            KeyDiff::OnlyLocal(PrefValue::Boolean(true)),
+            KeyDiff::OnlyLocal(Value::Boolean(true)),
         );
         let diff = DomainDiff {
             domain: "com.apple.dock".to_string(),
@@ -215,7 +179,7 @@ mod tests {
         let mut keys = HashMap::new();
         keys.insert(
             "removed_key".to_string(),
-            KeyDiff::OnlyDotfiles(PrefValue::Integer(42)),
+            KeyDiff::OnlyDotfiles(Value::Integer(42.into())),
         );
         let diff = DomainDiff {
             domain: "com.apple.dock".to_string(),

@@ -1,6 +1,7 @@
 pub mod cli;
 pub mod commands;
 pub mod config;
+pub mod config_edit;
 pub mod crypto;
 pub mod defaults;
 pub mod error;
@@ -13,6 +14,7 @@ pub mod lock;
 pub mod packages;
 pub mod privilege;
 pub mod progress;
+pub mod prune;
 pub mod report;
 pub mod secrets;
 pub mod state;

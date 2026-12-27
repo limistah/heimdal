@@ -44,6 +44,10 @@ pub struct State {
     /// Additive field — absent in older state.json files.
     #[serde(default)]
     pub last_install_report: Option<crate::report::InstallReport>,
+    /// Hash of each file `apply` rendered from a template, by destination. A
+    /// file that no longer matches was edited by the user.
+    #[serde(default)]
+    pub rendered_templates: BTreeMap<PathBuf, String>,
 }
 
 impl State {
@@ -89,6 +93,7 @@ impl State {
             heimdal_version: env!("CARGO_PKG_VERSION").to_string(),
             package_inventory: BTreeMap::new(),
             last_install_report: None,
+            rendered_templates: BTreeMap::new(),
         };
         state.save()?;
         Ok(state)
@@ -109,6 +114,16 @@ impl State {
             .or_default();
         entry.identifiers.extend(identifiers);
         entry.updated_at = Some(Utc::now());
+    }
+
+    /// Drop one identifier from a manager's inventory, e.g. after it was
+    /// uninstalled. Does not save to disk.
+    pub fn forget_installed(&mut self, manager_field: &str, identifier: &str) {
+        if let Some(entry) = self.package_inventory.get_mut(manager_field) {
+            if entry.identifiers.remove(identifier) {
+                entry.updated_at = Some(Utc::now());
+            }
+        }
     }
 }
 

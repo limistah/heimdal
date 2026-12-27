@@ -3,6 +3,8 @@ use predicates::prelude::*;
 use std::fs;
 use tempfile::TempDir;
 
+mod common;
+
 fn write_yaml(dir: &TempDir, name: &str, content: &str) -> std::path::PathBuf {
     let path = dir.path().join(name);
     fs::write(&path, content).unwrap();
@@ -13,6 +15,7 @@ fn write_yaml(dir: &TempDir, name: &str, content: &str) -> std::path::PathBuf {
 
 #[test]
 fn test_minimal_config() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let path = write_yaml(
         &tmp,
@@ -32,6 +35,7 @@ profiles:
 
 #[test]
 fn test_full_config_parses() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let path = write_yaml(
         &tmp,
@@ -61,6 +65,7 @@ profiles:
 
 #[test]
 fn test_simple_dotfile_string() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let path = write_yaml(
         &tmp,
@@ -84,6 +89,7 @@ profiles:
 
 #[test]
 fn test_full_dotfile_mapping() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let path = write_yaml(
         &tmp,
@@ -111,6 +117,7 @@ profiles:
 
 #[test]
 fn test_dotfile_with_condition() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let path = write_yaml(
         &tmp,
@@ -144,6 +151,7 @@ profiles:
 
 #[test]
 fn test_hook_string_variant() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let path = write_yaml(
         &tmp,
@@ -168,6 +176,7 @@ profiles:
 
 #[test]
 fn test_hook_object_variant() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let path = write_yaml(
         &tmp,
@@ -203,6 +212,7 @@ profiles:
 
 #[test]
 fn test_profile_extends_resolves() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let path = write_yaml(
         &tmp,
@@ -235,6 +245,7 @@ profiles:
 
 #[test]
 fn test_extends_cycle_detected() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let path = write_yaml(
         &tmp,
@@ -255,6 +266,7 @@ profiles:
 
 #[test]
 fn test_extends_child_wins_on_conflict() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let path = write_yaml(
         &tmp,
@@ -284,6 +296,7 @@ profiles:
 
 #[test]
 fn test_validate_config_valid() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let path = write_yaml(
         &tmp,
@@ -304,6 +317,7 @@ profiles:
 
 #[test]
 fn test_validate_config_unknown_extends() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let path = write_yaml(
         &tmp,
@@ -324,6 +338,7 @@ profiles:
 
 #[test]
 fn test_validate_config_circular_extends() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let path = write_yaml(
         &tmp,
@@ -345,6 +360,7 @@ profiles:
 
 #[test]
 fn test_validate_config_absolute_source_path() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let path = write_yaml(
         &tmp,
@@ -367,6 +383,7 @@ profiles:
 
 #[test]
 fn test_validate_config_dotdot_source_path() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let path = write_yaml(
         &tmp,
@@ -388,18 +405,21 @@ profiles:
 
 #[test]
 fn test_dotfile_entry_simple_source() {
+    common::isolate();
     let entry = heimdal::config::DotfileEntry::Simple(".bashrc".to_string());
     assert_eq!(entry.source(), ".bashrc");
 }
 
 #[test]
 fn test_dotfile_entry_simple_target() {
+    common::isolate();
     let entry = heimdal::config::DotfileEntry::Simple(".bashrc".to_string());
     assert_eq!(entry.target(), "~/.bashrc");
 }
 
 #[test]
 fn test_dotfile_entry_mapped_source() {
+    common::isolate();
     let entry = heimdal::config::DotfileEntry::Mapped(heimdal::config::DotfileMapping {
         source: "config/nvim".to_string(),
         target: "~/.config/nvim".to_string(),
@@ -410,6 +430,7 @@ fn test_dotfile_entry_mapped_source() {
 
 #[test]
 fn test_dotfile_entry_mapped_target() {
+    common::isolate();
     let entry = heimdal::config::DotfileEntry::Mapped(heimdal::config::DotfileMapping {
         source: "config/nvim".to_string(),
         target: "~/.config/nvim".to_string(),
@@ -422,6 +443,7 @@ fn test_dotfile_entry_mapped_target() {
 
 #[test]
 fn test_validate_valid_config_exits_zero() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let dotfiles = tmp.path().join(".dotfiles");
     std::fs::create_dir_all(&dotfiles).unwrap();
@@ -448,6 +470,7 @@ profiles:
 
 #[test]
 fn test_validate_invalid_config_exits_nonzero() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let dotfiles = tmp.path().join(".dotfiles");
     std::fs::create_dir_all(&dotfiles).unwrap();
@@ -473,6 +496,7 @@ profiles:
 
 #[test]
 fn test_validate_bad_yaml_exits_nonzero() {
+    common::isolate();
     let tmp = TempDir::new().unwrap();
     let config_path = tmp.path().join("heimdal.yaml");
     fs::write(&config_path, "this is: not: valid: yaml: :::").unwrap();

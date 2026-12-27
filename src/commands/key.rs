@@ -5,16 +5,19 @@ use anyhow::Result;
 
 pub fn run(action: KeyCmd) -> Result<()> {
     match action {
-        KeyCmd::Gen => gen(),
-        KeyCmd::Set => set(),
+        KeyCmd::Gen { force } => gen(force),
+        KeyCmd::Set { force } => set(force),
         KeyCmd::Show => show(),
         KeyCmd::Export => export(),
-        KeyCmd::Import { blob } => import(blob.as_deref()),
+        KeyCmd::Import { blob, force } => import(blob.as_deref(), force),
     }
 }
 
-fn gen() -> Result<()> {
+fn gen(force: bool) -> Result<()> {
     let state = State::load()?;
+    if !force {
+        crate::key::ensure_replaceable(None)?;
+    }
     let key = crate::key::generate(&state.dotfiles_path)?;
     success("Bifrost key generated and stored in OS keychain.");
     println!("  Key: {}", hex::encode(key));
@@ -24,12 +27,15 @@ fn gen() -> Result<()> {
     Ok(())
 }
 
-fn set() -> Result<()> {
+fn set(force: bool) -> Result<()> {
     let state = State::load()?;
     let hex = dialoguer::Password::new()
         .with_prompt("Paste bifrost key (64 hex characters)")
         .interact()
         .map_err(|e| anyhow::anyhow!("Failed to read key: {e}"))?;
+    if !force {
+        crate::key::ensure_replaceable(Some(&crate::key::parse_hex_key(&hex)?))?;
+    }
     crate::key::set(&state.dotfiles_path, &hex)?;
     success("Bifrost key stored in OS keychain.");
     Ok(())
@@ -57,7 +63,7 @@ fn export() -> Result<()> {
     Ok(())
 }
 
-fn import(blob_arg: Option<&str>) -> Result<()> {
+fn import(blob_arg: Option<&str>, force: bool) -> Result<()> {
     let state = State::load()?;
     let blob = match blob_arg {
         Some(b) => b.to_string(),
@@ -71,6 +77,9 @@ fn import(blob_arg: Option<&str>) -> Result<()> {
         .interact()
         .map_err(|e| anyhow::anyhow!("failed to read passphrase: {e}"))?;
     let key = crate::key::backup::import_with_passphrase(&blob, &passphrase)?;
+    if !force {
+        crate::key::ensure_replaceable(Some(&key))?;
+    }
     crate::key::set(&state.dotfiles_path, &hex::encode(key))?;
     success("Bifrost key restored and stored in OS keychain.");
     Ok(())

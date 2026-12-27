@@ -2,6 +2,8 @@ use assert_cmd::Command;
 use predicates::prelude::*;
 use serial_test::serial;
 
+mod common;
+
 /// Skip test if systemd is available (cron is only used as fallback on Linux)
 #[cfg(target_os = "linux")]
 macro_rules! skip_if_systemd {
@@ -30,11 +32,12 @@ macro_rules! skip_if_systemd {
 macro_rules! skip_if_no_systemd {
     () => {
         // Check if systemctl --user is functional
-        let has_systemd = std::process::Command::new("systemctl")
-            .args(["--user", "list-timers"])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
+        let has_systemd = std::path::Path::new("/run/systemd/system").exists()
+            && std::process::Command::new("systemctl")
+                .args(["--user", "list-timers"])
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
 
         if !has_systemd {
             eprintln!("Skipping: systemd user session not available");
@@ -46,6 +49,7 @@ macro_rules! skip_if_no_systemd {
 /// Test that autosync shows basic help text
 #[test]
 fn test_autosync_help() {
+    common::isolate();
     let mut cmd = Command::cargo_bin("heimdal").unwrap();
     cmd.arg("auto-sync").arg("--help");
 
@@ -58,13 +62,13 @@ fn test_autosync_help() {
 
 /// Test that status command provides meaningful output (not just stub message)
 ///
-/// `#[serial]` + disabling first: every macOS auto-sync test shares the real
-/// `~/Library/LaunchAgents/com.heimdal.autosync.plist`, so without them this
-/// test raced the enable tests and flakily saw "AutoSync is enabled".
+/// `#[serial]` + disabling first: every macOS auto-sync test shares one
+/// (isolated) `com.heimdal.autosync.plist`, so without them this test raced the enable tests and flakily saw "AutoSync is enabled".
 #[test]
 #[serial]
 #[cfg(target_os = "macos")]
 fn test_autosync_status_macos_not_stub() {
+    common::isolate();
     let _ = Command::cargo_bin("heimdal")
         .unwrap()
         .arg("auto-sync")
@@ -97,6 +101,7 @@ fn test_autosync_status_macos_not_stub() {
 #[serial]
 #[cfg(target_os = "linux")]
 fn test_autosync_enable_cron_adds_entry() {
+    common::isolate();
     skip_if_systemd!();
 
     // Clean up any existing heimdal cron entries first
@@ -124,7 +129,7 @@ fn test_autosync_enable_cron_adds_entry() {
             child.wait()
         });
 
-    // Enable autosync with 60m interval (should be */60 in cron)
+    // Enable autosync with 60m interval (on the hour in cron)
     let mut cmd = Command::cargo_bin("heimdal").unwrap();
     cmd.arg("auto-sync")
         .arg("enable")
@@ -146,8 +151,8 @@ fn test_autosync_enable_cron_adds_entry() {
         crontab
     );
     assert!(
-        crontab.contains("*/60 * * * *"),
-        "Crontab should contain */60 interval, got: {}",
+        crontab.contains("0 * * * * "),
+        "Crontab should run hourly, got: {}",
         crontab
     );
 
@@ -177,6 +182,7 @@ fn test_autosync_enable_cron_adds_entry() {
 #[serial]
 #[cfg(target_os = "linux")]
 fn test_autosync_cron_entry_contains_correct_command() {
+    common::isolate();
     skip_if_systemd!();
 
     // Clean up first
@@ -257,6 +263,7 @@ fn test_autosync_cron_entry_contains_correct_command() {
 #[serial]
 #[cfg(target_os = "linux")]
 fn test_autosync_status_shows_enabled_cron() {
+    common::isolate();
     skip_if_systemd!();
 
     // Clean up first
@@ -338,6 +345,7 @@ fn test_autosync_status_shows_enabled_cron() {
 #[serial]
 #[cfg(target_os = "linux")]
 fn test_autosync_disable_cron_removes_entry() {
+    common::isolate();
     skip_if_systemd!();
 
     // Clean up first
@@ -407,6 +415,7 @@ fn test_autosync_disable_cron_removes_entry() {
 #[serial]
 #[cfg(target_os = "linux")]
 fn test_autosync_status_shows_disabled_after_disable_cron() {
+    common::isolate();
     skip_if_systemd!();
 
     // Clean up first
@@ -467,6 +476,7 @@ fn test_autosync_status_shows_disabled_after_disable_cron() {
 #[serial]
 #[cfg(target_os = "linux")]
 fn test_autosync_cron_multiple_cycles() {
+    common::isolate();
     skip_if_systemd!();
 
     // Clean up first
@@ -556,6 +566,7 @@ fn test_autosync_cron_multiple_cycles() {
 #[serial]
 #[cfg(target_os = "macos")]
 fn test_autosync_enable_macos_not_cron_stub() {
+    common::isolate();
     let mut cmd = Command::cargo_bin("heimdal").unwrap();
     cmd.arg("auto-sync")
         .arg("enable")
@@ -590,6 +601,7 @@ fn test_autosync_enable_macos_not_cron_stub() {
 #[serial]
 #[cfg(target_os = "macos")]
 fn test_autosync_disable_macos_not_cron_stub() {
+    common::isolate();
     let mut cmd = Command::cargo_bin("heimdal").unwrap();
     cmd.arg("auto-sync").arg("disable");
 
@@ -618,6 +630,7 @@ fn test_autosync_disable_macos_not_cron_stub() {
 #[serial]
 #[cfg(target_os = "macos")]
 fn test_autosync_enable_creates_plist() {
+    common::isolate();
     use std::path::PathBuf;
 
     // Clean up any existing plist and launchd job first
@@ -657,6 +670,7 @@ fn test_autosync_enable_creates_plist() {
 #[serial]
 #[cfg(target_os = "macos")]
 fn test_autosync_plist_contains_correct_interval() {
+    common::isolate();
     use std::path::PathBuf;
 
     // Clean up any existing plist and launchd job first
@@ -700,6 +714,7 @@ fn test_autosync_plist_contains_correct_interval() {
 #[serial]
 #[cfg(target_os = "macos")]
 fn test_autosync_plist_contains_correct_program() {
+    common::isolate();
     use std::path::PathBuf;
 
     // Clean up any existing plist and launchd job first
@@ -743,6 +758,7 @@ fn test_autosync_plist_contains_correct_program() {
 #[serial]
 #[cfg(target_os = "macos")]
 fn test_autosync_status_shows_enabled_after_enable() {
+    common::isolate();
     use std::path::PathBuf;
 
     // Clean up any existing plist and launchd job first
@@ -789,6 +805,7 @@ fn test_autosync_status_shows_enabled_after_enable() {
 #[serial]
 #[cfg(target_os = "macos")]
 fn test_autosync_disable_removes_plist() {
+    common::isolate();
     use std::path::PathBuf;
 
     // Clean up any existing plist and launchd job first
@@ -828,6 +845,7 @@ fn test_autosync_disable_removes_plist() {
 #[serial]
 #[cfg(target_os = "macos")]
 fn test_autosync_status_shows_disabled_after_disable() {
+    common::isolate();
     use std::path::PathBuf;
 
     // Clean up any existing plist and launchd job first
@@ -876,6 +894,7 @@ fn test_autosync_status_shows_disabled_after_disable() {
 #[serial]
 #[cfg(target_os = "linux")]
 fn test_autosync_enable_creates_systemd_files() {
+    common::isolate();
     skip_if_no_systemd!();
 
     use std::path::PathBuf;
@@ -927,6 +946,7 @@ fn test_autosync_enable_creates_systemd_files() {
 #[serial]
 #[cfg(target_os = "linux")]
 fn test_autosync_service_file_contains_correct_exec() {
+    common::isolate();
     skip_if_no_systemd!();
 
     use std::path::PathBuf;
@@ -979,6 +999,7 @@ fn test_autosync_service_file_contains_correct_exec() {
 #[serial]
 #[cfg(target_os = "linux")]
 fn test_autosync_timer_file_contains_correct_interval() {
+    common::isolate();
     skip_if_no_systemd!();
 
     use std::path::PathBuf;
@@ -1031,6 +1052,7 @@ fn test_autosync_timer_file_contains_correct_interval() {
 #[serial]
 #[cfg(target_os = "linux")]
 fn test_autosync_status_shows_enabled_after_enable_systemd() {
+    common::isolate();
     skip_if_no_systemd!();
 
     use std::path::PathBuf;
@@ -1082,6 +1104,7 @@ fn test_autosync_status_shows_enabled_after_enable_systemd() {
 #[serial]
 #[cfg(target_os = "linux")]
 fn test_autosync_disable_removes_systemd_files() {
+    common::isolate();
     skip_if_no_systemd!();
 
     use std::path::PathBuf;
@@ -1133,6 +1156,7 @@ fn test_autosync_disable_removes_systemd_files() {
 #[serial]
 #[cfg(target_os = "linux")]
 fn test_autosync_status_shows_disabled_after_disable_systemd() {
+    common::isolate();
     skip_if_no_systemd!();
 
     use std::path::PathBuf;
