@@ -36,6 +36,8 @@ pub enum LinkResult {
     Conflict {
         dest: PathBuf,
         reason: String,
+        /// Whether `--force` or `--backup` would resolve it.
+        replaceable: bool,
     },
 }
 
@@ -94,10 +96,6 @@ pub fn apply_mappings(
             DotfileEntry::Simple(s) => (s.as_str(), format!("~/{}", s), None),
             DotfileEntry::Mapped(m) => (m.source.as_str(), m.target.clone(), m.when.clone()),
         };
-
-        if crate::utils::get_verbosity() == crate::utils::Verbosity::Verbose {
-            verbose(&format!("Processing entry: {} → {}", src_rel, dest_str));
-        }
 
         // Check ignore patterns first
         let src_rel_path = Path::new(src_rel);
@@ -353,6 +351,7 @@ pub fn link_one(src: &Path, dest: &Path, ctx: &ApplyContext) -> Result<LinkResul
             return Ok(LinkResult::Conflict {
                 dest: dest.to_owned(),
                 reason,
+                replaceable: false,
             });
         }
         if ctx.force {
@@ -388,6 +387,7 @@ pub fn link_one(src: &Path, dest: &Path, ctx: &ApplyContext) -> Result<LinkResul
                 dest: dest.to_owned(),
                 reason: "file exists. Use --force to overwrite or --backup to save original"
                     .to_string(),
+                replaceable: true,
             });
         }
     }

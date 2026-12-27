@@ -18,6 +18,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::IsTerminal;
 
+use colored::Colorize;
+
 use crate::config::{unknown_keys, HeimdalConfig, PruneMode};
 use crate::packages::{capture_stdout, install_one, InstallOutcome, WorkItem};
 use crate::state::{PackageInventoryEntry, State};
@@ -190,6 +192,10 @@ fn is_still_required(msg: &str) -> bool {
     .any(|s| msg.contains(s))
 }
 
+fn kept(name: &str) -> String {
+    format!("kept {name}: another installed package needs it")
+}
+
 fn label((field, id): &(String, String), app_names: &HashMap<String, String>) -> String {
     match app_names.get(id) {
         Some(name) if field == "mas" => format!("{name} ({field} {id})"),
@@ -264,30 +270,25 @@ pub fn run(
     }
 
     let names = app_names(&plan);
-    let proceed = stage.suspend(|| {
-        info(&format!(
-            "{} package(s) deleted from heimdal.yaml but still installed:",
-            plan.remove.len()
-        ));
+    const WHY: &str = "no longer in heimdal.yaml";
+    if dry_run {
         for item in &plan.remove {
-            info(&format!("  - {}", label(item, &names)));
+            stage.removed(&label(item, &names), WHY);
         }
-        if dry_run {
-            info(match mode {
-                PruneMode::Auto => "[dry-run] Would uninstall them",
-                _ => "[dry-run] Would ask to uninstall them",
-            });
-            return false;
-        }
-        if mode == PruneMode::Auto {
-            return true;
-        }
-        if !std::io::stdin().is_terminal() {
-            info("Not removed: no terminal to ask in. Use --prune, or set `prune: auto`.");
-            return false;
-        }
-        crate::utils::confirm("Uninstall them?")
-    });
+        return outcome;
+    }
+    let proceed = mode == PruneMode::Auto
+        || stage.suspend(|| {
+            info("Still installed, but no longer in heimdal.yaml:");
+            for item in &plan.remove {
+                info(&format!("  {}", label(item, &names)));
+            }
+            if !std::io::stdin().is_terminal() {
+                info("Not removed: no terminal to ask in. Use --prune, or set `prune: auto`.");
+                return false;
+            }
+            crate::utils::confirm("Uninstall them?")
+        });
     if !proceed {
         return outcome;
     }
@@ -338,20 +339,15 @@ pub fn run(
                 // something depends on it; apk then drops it by itself once
                 // nothing does, so there is nothing left to track.
                 if result.output.contains("not removed due to") {
-                    stage.suspend(|| {
-                        warning(&format!(
-                            "Kept {}: another installed package needs it",
-                            label(&key, &names)
-                        ))
-                    });
+                    stage.note(kept(&label(&key, &names)));
                     continue;
                 }
-                stage
-                    .suspend(|| crate::utils::success(&format!("Removed {}", label(&key, &names))));
+                stage.removed(&label(&key, &names), WHY);
                 outcome.removed.push(key);
             } else if is_still_required(&message) {
                 refused.push((key, item));
             } else {
+                stage.println(format!("{} {}", "✗".red(), label(&key, &names)));
                 outcome.failed.push(crate::progress::FailedPackage {
                     name: item.display_name,
                     reason: format!("uninstall failed: {message}"),
@@ -362,12 +358,7 @@ pub fn run(
         }
         if refused.is_empty() || refused.len() == before {
             for (key, _) in &refused {
-                stage.suspend(|| {
-                    warning(&format!(
-                        "Kept {}: another installed package needs it",
-                        label(key, &names)
-                    ))
-                });
+                stage.note(kept(&label(key, &names)));
             }
             break;
         }

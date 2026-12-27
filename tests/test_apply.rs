@@ -42,7 +42,7 @@ fn test_apply_dry_run_creates_no_files() {
         .assert()
         .success()
         .stdout(
-            contains("Dry-run")
+            contains("Preview")
                 .or(contains("dry-run"))
                 .or(contains("preview")),
         );

@@ -558,7 +558,7 @@ pub(crate) fn run_parallel(
                 .message
                 .clone()
                 .unwrap_or_else(|| "unknown error".to_string());
-            bar.record_failure(&result.display_name, &reason);
+            bar.record_failure(&result.display_name);
             failures.push(crate::progress::FailedPackage {
                 name: result.display_name,
                 reason,
@@ -572,11 +572,6 @@ pub(crate) fn run_parallel(
         let _ = h.join();
     }
 
-    // Unwrap the Arc and clear the bars (all workers have finished). The
-    // bar's own failure list lacks manager/output, so ours is returned.
-    let _ = Arc::try_unwrap(bar)
-        .expect("PackageBar arc still referenced after all workers joined")
-        .into_failures();
     (failures, successes)
 }
 
@@ -687,7 +682,6 @@ pub(crate) fn maybe_skip_installed(
     force: bool,
     installed_sets: &HashMap<String, HashSet<String>>,
     state: &crate::state::State,
-    stage: &crate::progress::StageBar,
     newly_tracked: &mut Vec<(String, String)>,
 ) -> bool {
     if force {
@@ -708,11 +702,21 @@ pub(crate) fn maybe_skip_installed(
     if !already_tracked {
         newly_tracked.push((field.to_string(), pkg.to_string()));
     }
-    stage.println(format!(
-        "         · skip       {} — already installed",
-        display_name
-    ));
+    crate::utils::verbose(&format!("{display_name} is already installed"));
     true
+}
+
+/// Whether a missing `manager` is a problem on this machine. A config shared by
+/// several machines normally lists packages for other systems as well.
+fn is_expected_here(manager: &str, managers: &[Box<dyn PackageManager>]) -> bool {
+    const LINUX: [&str; 4] = ["apt", "dnf", "pacman", "apk"];
+    if cfg!(target_os = "macos") {
+        return !LINUX.contains(&manager);
+    }
+    LINUX.contains(&manager)
+        && !managers
+            .iter()
+            .any(|m| LINUX.contains(&m.name()) && m.is_available())
 }
 
 /// Decide which declared packages still need their install command to run,
@@ -733,7 +737,6 @@ fn plan_work(
     managers: &[Box<dyn PackageManager>],
     force: bool,
     state: &crate::state::State,
-    stage: &crate::progress::StageBar,
     dry_run: bool,
 ) -> (Vec<WorkItem>, Vec<(String, String)>, Vec<(String, String)>) {
     // Skip the live query entirely when forcing: every package installs
@@ -767,7 +770,6 @@ fn plan_work(
                         force,
                         &installed_sets,
                         state,
-                        stage,
                         &mut newly_tracked,
                     ) {
                         skipped.push((field.to_string(), name));
@@ -800,11 +802,17 @@ fn plan_work(
             continue;
         }
         if !manager.is_available() {
-            crate::utils::warning(&format!(
-                "Package manager '{}' not available. Skipping {} package(s).",
+            let message = format!(
+                "{} isn't available here: skipped {}",
                 manager.name(),
-                to_install.len()
-            ));
+                crate::progress::plural(to_install.len(), "package")
+            );
+            if is_expected_here(manager.name(), managers) {
+                crate::utils::warning(&message);
+            } else {
+                // Listed for another OS; nothing is wrong.
+                crate::utils::verbose(&message);
+            }
             continue;
         }
         let (cmd, args) = manager_cmd(manager.name());
@@ -817,7 +825,6 @@ fn plan_work(
                 force,
                 &installed_sets,
                 state,
-                stage,
                 &mut newly_tracked,
             ) {
                 skipped.push((field.to_string(), pkg));
@@ -866,7 +873,7 @@ pub fn install_for_profile(
     let managers = all_managers();
 
     let (mut work, newly_tracked, skipped) =
-        plan_work(&profile.packages, &managers, force, state, stage, dry_run);
+        plan_work(&profile.packages, &managers, force, state, dry_run);
 
     // Packages the system already has but heimdal didn't know about: record
     // them now. Skipped in dry-run — dry-run must never modify state.
@@ -941,8 +948,8 @@ mod tests {
     use crate::progress::ApplyProgress;
 
     fn make_stage() -> (ApplyProgress, crate::progress::StageBar) {
-        let p = ApplyProgress::new(5);
-        let s = p.stage(2, "Installing packages");
+        let p = ApplyProgress::noop();
+        let s = p.stage("Packages");
         (p, s)
     }
 
@@ -1169,15 +1176,13 @@ mod tests {
 
     #[test]
     fn test_plan_work_skips_already_installed_package() {
-        let (_p, stage) = make_stage();
         let pkgs = PackageMap {
             homebrew: vec!["git".to_string()],
             ..Default::default()
         };
         let managers = mock_homebrew(&["git"]);
         let state = crate::state::State::default();
-        let (work, newly_tracked, _skipped) =
-            plan_work(&pkgs, &managers, false, &state, &stage, false);
+        let (work, newly_tracked, _skipped) = plan_work(&pkgs, &managers, false, &state, false);
         assert!(
             work.is_empty(),
             "an already-installed package must not enqueue an install command"
@@ -1191,15 +1196,13 @@ mod tests {
 
     #[test]
     fn test_plan_work_installs_not_yet_installed_package() {
-        let (_p, stage) = make_stage();
         let pkgs = PackageMap {
             homebrew: vec!["git".to_string()],
             ..Default::default()
         };
         let managers = mock_homebrew(&[]);
         let state = crate::state::State::default();
-        let (work, newly_tracked, _skipped) =
-            plan_work(&pkgs, &managers, false, &state, &stage, false);
+        let (work, newly_tracked, _skipped) = plan_work(&pkgs, &managers, false, &state, false);
         assert_eq!(
             work.len(),
             1,
@@ -1211,15 +1214,13 @@ mod tests {
 
     #[test]
     fn test_plan_work_force_bypasses_skip() {
-        let (_p, stage) = make_stage();
         let pkgs = PackageMap {
             homebrew: vec!["git".to_string()],
             ..Default::default()
         };
         let managers = mock_homebrew(&["git"]);
         let state = crate::state::State::default();
-        let (work, newly_tracked, _skipped) =
-            plan_work(&pkgs, &managers, true, &state, &stage, false);
+        let (work, newly_tracked, _skipped) = plan_work(&pkgs, &managers, true, &state, false);
         assert_eq!(
             work.len(),
             1,
@@ -1233,7 +1234,6 @@ mod tests {
 
     #[test]
     fn test_plan_work_does_not_re_track_already_tracked_package() {
-        let (_p, stage) = make_stage();
         let pkgs = PackageMap {
             homebrew: vec!["git".to_string()],
             ..Default::default()
@@ -1241,8 +1241,7 @@ mod tests {
         let managers = mock_homebrew(&["git"]);
         let mut state = crate::state::State::default();
         state.record_installed("homebrew", vec!["git".to_string()]);
-        let (work, newly_tracked, _skipped) =
-            plan_work(&pkgs, &managers, false, &state, &stage, false);
+        let (work, newly_tracked, _skipped) = plan_work(&pkgs, &managers, false, &state, false);
         assert!(work.is_empty());
         assert!(
             newly_tracked.is_empty(),
