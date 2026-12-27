@@ -16,6 +16,9 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Build Heimdal
@@ -300,6 +303,9 @@ jobs:
 
   create-issues:
     name: Create GitHub Issues for Failures
+    permissions:
+      contents: read
+      issues: write
     needs: [test, collect-results]
     if: failure()
     runs-on: ubuntu-latest
