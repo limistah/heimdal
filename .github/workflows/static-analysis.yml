@@ -23,6 +23,8 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Run Clippy
+        # Sets pipefail; otherwise `tee` hides a Clippy failure.
+        shell: bash
         run: cargo clippy --all-targets --all-features --message-format=json -- -D warnings | tee clippy-results.json
       - name: Upload Clippy Results
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
