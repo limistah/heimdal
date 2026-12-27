@@ -44,6 +44,8 @@ profiles:
     home
 }
 
+mod common;
+
 #[test]
 fn test_packages_list_help() {
     Command::cargo_bin("heimdal")
@@ -342,4 +344,49 @@ fn test_packages_list_without_installed_flag_has_no_annotation() {
         .find(|(label, _)| *label == "homebrew")
         .unwrap();
     assert_eq!(homebrew.1, vec!["  - git".to_string()]);
+}
+
+#[test]
+fn add_and_remove_keep_comments() {
+    let home = common::setup_home("default");
+    let yaml = home.path().join(".dotfiles/heimdal.yaml");
+    let original = "# mine\nheimdal:\n  version: \"1\"\nprofiles:\n  default:\n    dotfiles:\n      - .vimrc\n    packages:\n      homebrew:\n        - git # vcs\n";
+    std::fs::write(&yaml, original).unwrap();
+    let run = |args: &[&str]| {
+        Command::cargo_bin("heimdal")
+            .unwrap()
+            .args(args)
+            .env("HOME", home.path())
+            .assert()
+            .success();
+        std::fs::read_to_string(&yaml).unwrap()
+    };
+    let added = run(&["packages", "add", "jq", "--manager", "homebrew"]);
+    assert_eq!(added, format!("{original}        - jq\n"));
+    assert_eq!(run(&["packages", "remove", "jq"]), original);
+    let created = run(&["profile", "create", "work", "--extends", "default"]);
+    assert_eq!(
+        created,
+        format!("{original}  work:\n    extends: default\n")
+    );
+}
+
+#[test]
+fn validate_rejects_mistyped_keys() {
+    let home = common::setup_home("default");
+    let yaml = home.path().join(".dotfiles/heimdal.yaml");
+    std::fs::write(
+        &yaml,
+        "heimdal: { version: \"1\" }\nprofiles: { default: { packages: { homebrew_cask: [x] } } }\n",
+    )
+    .unwrap();
+    let out = Command::cargo_bin("heimdal")
+        .unwrap()
+        .arg("validate")
+        .env("HOME", home.path())
+        .output()
+        .unwrap();
+    let text = [out.stdout, out.stderr].concat();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&text).contains("homebrew_cask"));
 }
