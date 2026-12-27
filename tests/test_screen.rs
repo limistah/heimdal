@@ -61,7 +61,8 @@ fn open_pty(rows: u16, cols: u16) -> (std::fs::File, OwnedFd) {
             &mut slave,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
-            &mut size,
+            // Linux wants a const pointer here, macOS a mutable one.
+            &raw mut size,
         );
         assert_eq!(rc, 0, "openpty failed");
         (
