@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run.sh(command)` runs a command, returns its output, and fails the hook if
   the command fails; `run.changed(path)` tells whether a file or folder differs
   from when the hooks last succeeded.
+- `heimdal config convert` turns `heimdal.yaml` into `heimdal.lua`, keeping
+  comments, after checking that both mean the same. `--preview` only prints it.
 
 ## [3.5.0] - 2026-12-27
 

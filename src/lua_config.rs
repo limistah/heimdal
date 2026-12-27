@@ -141,6 +141,7 @@ fn glob_in(dir: &Path, pattern: &str) -> mlua::Result<Vec<String>> {
         .filter_map(|p| p.strip_prefix(dir).ok().map(Path::to_owned))
         .filter(|p| !p.starts_with(".git") && !p.starts_with(".heimdal"))
         .filter(|p| !crate::config::FILE_NAMES.iter().any(|n| p == Path::new(n)))
+        .filter(|p| p != Path::new("heimdal.yaml.bak"))
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
     out.sort();
