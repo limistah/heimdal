@@ -13,6 +13,7 @@ pub fn run(action: AutoSyncCmd) -> Result<()> {
 
 fn enable(interval: &str) -> Result<()> {
     let interval_secs = parse_interval(interval)?;
+    anyhow::ensure!(interval_secs > 0, "The interval must be longer than zero");
 
     #[cfg(target_os = "macos")]
     {
@@ -94,6 +95,23 @@ fn parse_interval(s: &str) -> Result<u64> {
         // Assume minutes if no suffix
         Ok(s.parse::<u64>()? * 60)
     }
+}
+
+/// Cron schedule that runs every `secs`. Cron steps restart each hour or day,
+/// so only intervals that divide one evenly can be expressed.
+#[cfg(any(target_os = "linux", test))]
+fn cron_schedule(secs: u64) -> Result<String> {
+    let minutes = secs / 60;
+    Ok(match (minutes / 60, minutes % 60) {
+        (0, m) if m > 0 && 60 % m == 0 => format!("*/{m} * * * *"),
+        (1, 0) => "0 * * * *".to_string(),
+        (24, 0) => "0 0 * * *".to_string(),
+        (h, 0) if h > 0 && h < 24 && 24 % h == 0 => format!("0 */{h} * * *"),
+        _ => anyhow::bail!(
+            "cron can't run every {minutes} minutes. Use a number of minutes that divides an \
+             hour (5m, 15m, 30m) or of hours that divides a day (1h, 6h, 12h, 24h)."
+        ),
+    })
 }
 
 // ============================================================================
@@ -270,9 +288,13 @@ WantedBy=timers.target
     std::process::Command::new("systemctl")
         .args(["--user", "daemon-reload"])
         .status()?;
-    std::process::Command::new("systemctl")
+    let status = std::process::Command::new("systemctl")
         .args(["--user", "enable", "--now", "heimdal-autosync.timer"])
         .status()?;
+    anyhow::ensure!(
+        status.success(),
+        "systemctl could not enable the timer. AutoSync is NOT active."
+    );
 
     success(&format!(
         "AutoSync enabled (every {} seconds)",
@@ -337,7 +359,7 @@ fn enable_cron(interval_secs: u64) -> Result<()> {
     }
 
     let heimdal_path = std::env::current_exe()?;
-    let minutes = (interval_secs / 60).max(1);
+    let schedule = cron_schedule(interval_secs)?;
 
     // Get existing crontab
     let output = std::process::Command::new("crontab").arg("-l").output();
@@ -355,7 +377,7 @@ fn enable_cron(interval_secs: u64) -> Result<()> {
         .join("\n");
 
     // Add new entry
-    let entry = format!("*/{} * * * * {} sync", minutes, heimdal_path.display());
+    let entry = format!("{} {} sync", schedule, heimdal_path.display());
     if !crontab.is_empty() && !crontab.ends_with('\n') {
         crontab.push('\n');
     }
@@ -372,11 +394,14 @@ fn enable_cron(interval_secs: u64) -> Result<()> {
         use std::io::Write;
         stdin.write_all(crontab.as_bytes())?;
     }
-    child.wait()?;
+    anyhow::ensure!(
+        child.wait()?.success(),
+        "crontab rejected the new entry. AutoSync is NOT active."
+    );
 
     success(&format!(
         "AutoSync enabled (cron, every {} minutes)",
-        minutes
+        interval_secs / 60
     ));
     Ok(())
 }
@@ -441,4 +466,26 @@ fn status_cron() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cron_schedules_match_the_interval() {
+        let cron = |s| cron_schedule(parse_interval(s).unwrap());
+        for (interval, expected) in [
+            ("1m", "*/1 * * * *"),
+            ("30m", "*/30 * * * *"),
+            ("1h", "0 * * * *"),
+            ("360m", "0 */6 * * *"),
+            ("24h", "0 0 * * *"),
+        ] {
+            assert_eq!(cron(interval).unwrap(), expected);
+        }
+        for interval in ["45m", "90m", "5h", "48h", "30s"] {
+            assert!(cron(interval).is_err(), "{interval}");
+        }
+    }
 }

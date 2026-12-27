@@ -36,7 +36,7 @@ This document outlines the complete release management strategy for Heimdal, inc
 
 ### 5. Direct Download (install.sh)
 - **Platform**: All
-- **Installation**: `curl -fsSL https://raw.githubusercontent.com/limistah/heimdal/main/install.sh | bash`
+- **Installation**: `curl -fsSL https://raw.githubusercontent.com/limistah/heimdal/master/install.sh | bash`
 - **Method**: Clones repo and builds from source
 - **Requirements**: Rust toolchain
 

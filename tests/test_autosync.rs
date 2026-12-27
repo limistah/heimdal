@@ -129,7 +129,7 @@ fn test_autosync_enable_cron_adds_entry() {
             child.wait()
         });
 
-    // Enable autosync with 60m interval (should be */60 in cron)
+    // Enable autosync with 60m interval (on the hour in cron)
     let mut cmd = Command::cargo_bin("heimdal").unwrap();
     cmd.arg("auto-sync")
         .arg("enable")
@@ -151,8 +151,8 @@ fn test_autosync_enable_cron_adds_entry() {
         crontab
     );
     assert!(
-        crontab.contains("*/60 * * * *"),
-        "Crontab should contain */60 interval, got: {}",
+        crontab.contains("0 * * * * "),
+        "Crontab should run hourly, got: {}",
         crontab
     );
 
