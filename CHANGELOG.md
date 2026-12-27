@@ -48,6 +48,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `packages add`/`remove` and `profile create`/`clone` keep the comments and
   layout of `heimdal.yaml`. If a layout can't be edited in place, the original
   is saved as `heimdal.yaml.bak` first.
+- The README's install commands pointed at a branch and an APT address that
+  don't exist. Releases now include the `.deb`, `.rpm` and `.apk` packages, whose
+  workflow never ran.
+- Releases fail early when the tag doesn't match the version in `Cargo.toml`,
+  as happened with v3.4.0 and v3.4.1.
+- Auto-sync through cron ran at the wrong times for intervals of an hour or
+  more. Intervals cron can't express are now rejected, and failures to install
+  the systemd timer or cron entry are reported.
 
 ### Security
 

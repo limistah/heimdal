@@ -13,8 +13,22 @@ permissions:
   contents: read
 
 jobs:
+  version:
+    name: Check tag matches Cargo.toml
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Compare versions
+        run: |
+          crate=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$crate" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match Cargo.toml version $crate"
+            exit 1
+          fi
+
   test:
     name: Test before release
+    needs: version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -134,13 +148,25 @@ jobs:
 
             ### Direct download
             ```bash
-            curl -fsSL https://raw.githubusercontent.com/limistah/heimdal/main/install.sh | bash
+            curl -fsSL https://raw.githubusercontent.com/limistah/heimdal/master/install.sh | bash
             ```
 
             ### Cargo
             ```bash
             cargo install heimdal
             ```
+
+  # Called from here because a release created with GITHUB_TOKEN doesn't
+  # trigger other workflows' `release` events.
+  packages:
+    name: Linux packages
+    needs: release
+    permissions:
+      contents: write
+    uses: ./.github/workflows/packages.yml
+    with:
+      version: ${{ github.ref_name }}
+      upload: true
 
   publish-crates:
     name: Publish to crates.io
