@@ -53,7 +53,7 @@ pub fn run(args: StatusArgs) -> Result<()> {
 
     if args.packages {
         println!();
-        let config_path = state.dotfiles_path.join("heimdal.yaml");
+        let config_path = crate::config::find_config(&state.dotfiles_path)?;
         let config = load_config(&config_path)?;
         let profile = resolve_profile(&config, &state.active_profile)?;
         print_package_drift(&profile);

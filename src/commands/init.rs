@@ -43,12 +43,12 @@ pub fn run(args: InitArgs) -> Result<()> {
     }
 
     // 3. Check for heimdal.yaml; create minimal one only when not using --no-clone
-    let config_path = dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&dotfiles_path)?;
     if !config_path.exists() {
         if args.no_clone {
             anyhow::bail!(
-                "No heimdal.yaml found in '{}'. \
-                 When using --no-clone the directory must already contain a valid heimdal.yaml.",
+                "No heimdal.yaml or heimdal.lua found in '{}'. \
+                 When using --no-clone the directory must already contain one.",
                 dotfiles_path.display()
             );
         }
@@ -89,7 +89,7 @@ pub fn run(args: InitArgs) -> Result<()> {
     ));
     info("Next steps:");
     info("  heimdal apply         — create symlinks and install packages");
-    info("  heimdal validate      — check your heimdal.yaml");
+    info("  heimdal validate      — check your config");
     info("  heimdal status        — show current state");
 
     Ok(())

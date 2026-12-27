@@ -20,7 +20,7 @@ use std::io::IsTerminal;
 
 use colored::Colorize;
 
-use crate::config::{unknown_keys, HeimdalConfig, PruneMode};
+use crate::config::{HeimdalConfig, PruneMode};
 use crate::packages::{capture_stdout, install_one, InstallOutcome, WorkItem};
 use crate::state::{PackageInventoryEntry, State};
 
@@ -223,7 +223,7 @@ fn app_names(plan: &PrunePlan) -> HashMap<String, String> {
 /// Updates `state`; the caller saves it.
 pub fn run(
     config: &HeimdalConfig,
-    yaml: &str,
+    unknown: &[String],
     mode: PruneMode,
     dry_run: bool,
     stage: &crate::progress::StageBar,
@@ -240,7 +240,6 @@ pub fn run(
         return outcome;
     }
 
-    let unknown = unknown_keys(yaml, config);
     if !unknown.is_empty() {
         stage.suspend(|| {
             warning(&format!(

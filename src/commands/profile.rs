@@ -20,7 +20,7 @@ pub fn run(action: ProfileCmd) -> Result<()> {
 
 fn list() -> Result<()> {
     let state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let config = load_config(&config_path)?;
 
     let mut names: Vec<_> = config.profiles.keys().cloned().collect();
@@ -44,7 +44,7 @@ fn current() -> Result<()> {
 
 fn switch(name: &str, no_apply: bool) -> Result<()> {
     let mut state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let config = load_config(&config_path)?;
 
     if !config.profiles.contains_key(name) {
@@ -74,7 +74,7 @@ fn switch(name: &str, no_apply: bool) -> Result<()> {
 
 fn show(name: Option<&str>, resolved: bool) -> Result<()> {
     let state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let config = load_config(&config_path)?;
 
     let profile_name = name.unwrap_or(&state.active_profile);
@@ -125,7 +125,7 @@ fn show(name: Option<&str>, resolved: bool) -> Result<()> {
 
 fn create(name: &str, extends: Option<&str>) -> Result<()> {
     let state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let mut config = load_config(&config_path)?;
 
     if config.profiles.contains_key(name) {
@@ -164,7 +164,7 @@ fn create(name: &str, extends: Option<&str>) -> Result<()> {
 
 fn clone_profile(source: &str, dest: &str) -> Result<()> {
     let state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let mut config = load_config(&config_path)?;
 
     let source_profile = config
@@ -190,7 +190,7 @@ fn clone_profile(source: &str, dest: &str) -> Result<()> {
 
 fn diff_profiles(profile1: Option<&str>, profile2: &str) -> Result<()> {
     let state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let config = load_config(&config_path)?;
 
     let name1 = profile1.unwrap_or(&state.active_profile);

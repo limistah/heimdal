@@ -61,7 +61,10 @@ fn error_context(err: &HeimdallError) -> (Vec<&'static str>, Vec<&'static str>) 
             ],
         ),
         HeimdallError::Config(_) => (
-            vec!["Invalid YAML in heimdal.yaml", "Required field missing"],
+            vec![
+                "Invalid syntax in the config file",
+                "Required field missing",
+            ],
             vec![
                 "heimdal validate",
                 "See examples: https://github.com/limistah/heimdal/tree/main/examples",

@@ -48,7 +48,7 @@ fn fresh_setup() -> Result<()> {
         info(&format!("Created directory: {}", dotfiles_path.display()));
     }
 
-    let config_path = dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&dotfiles_path)?;
     if !config_path.exists() {
         crate::config::create_minimal_config(&config_path, &profile)?;
         info("Created minimal heimdal.yaml — edit it to add your dotfiles");
@@ -132,7 +132,7 @@ fn clone_setup() -> Result<()> {
         crate::git::GitRepo::clone(&repo, &path)?;
     }
 
-    let config_path = path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&path)?;
     if !config_path.exists() {
         crate::config::create_minimal_config(&config_path, &profile)?;
     }

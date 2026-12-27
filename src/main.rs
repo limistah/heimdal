@@ -13,6 +13,7 @@ mod hooks;
 mod import;
 mod key;
 mod lock;
+mod lua_config;
 mod packages;
 mod privilege;
 mod progress;
