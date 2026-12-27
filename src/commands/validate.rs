@@ -1,5 +1,5 @@
 use crate::cli::ValidateArgs;
-use crate::config::{load_config, validate_config};
+use crate::config::{load_config_file, validate_config};
 use crate::utils::{success, warning};
 use anyhow::Result;
 
@@ -16,15 +16,14 @@ pub fn run(args: ValidateArgs) -> Result<()> {
                         .unwrap_or_else(|| std::path::PathBuf::from("."))
                         .join(".dotfiles")
                 });
-            dotfiles.join("heimdal.yaml")
+            crate::config::find_config(&dotfiles)?
         }
     };
 
-    let config = load_config(&config_path)?;
+    let (file, config) = load_config_file(&config_path)?;
     let mut errors = validate_config(&config);
-    let yaml = std::fs::read_to_string(&config_path)?;
     errors.extend(
-        crate::config::unknown_keys(&yaml, &config)
+        file.unknown_keys(&config)
             .into_iter()
             .map(|key| format!("Unknown key '{key}' — heimdal ignores it. Is it a typo?")),
     );

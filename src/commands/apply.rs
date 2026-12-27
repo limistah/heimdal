@@ -28,10 +28,10 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
         ApplyProgress::new()
     };
 
-    let yaml = std::fs::read_to_string(ctx.state.dotfiles_path.join("heimdal.yaml"))?;
-    for key in crate::config::unknown_keys(&yaml, &ctx.config) {
+    let unknown_keys = ctx.file.unknown_keys(&ctx.config);
+    for key in &unknown_keys {
         progress.problem(Problem::warning(
-            format!("Unknown key '{key}' in heimdal.yaml"),
+            format!("Unknown key '{key}' in {}", ctx.file.name()),
             vec!["heimdal ignores it. Is it a typo?".to_string()],
         ));
     }
@@ -81,7 +81,8 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
     if !args.dotfiles_only {
         let stage = progress.stage("Packages");
         stage.set_message("checking what's installed");
-        let mode = if args.no_prune {
+        // A condition that is false here would look like a deletion.
+        let mode = if args.no_prune || ctx.file.is_lua() {
             PruneMode::Off
         } else if args.prune {
             PruneMode::Auto
@@ -92,7 +93,7 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
         // formula to cask) doesn't clash with its old copy.
         let mut outcome = crate::prune::run(
             &ctx.config,
-            &yaml,
+            &unknown_keys,
             mode,
             args.dry_run,
             &stage,

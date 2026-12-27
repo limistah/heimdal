@@ -15,6 +15,11 @@ pub fn save(
     config: &HeimdalConfig,
     edit: impl FnOnce(&str) -> Option<String>,
 ) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !crate::config::is_lua(path),
+        "{} is a program, so heimdal doesn't change it. Edit it yourself.",
+        path.display()
+    );
     let text = std::fs::read_to_string(path)?;
     let intended = serde_yaml_ng::to_value(config)?;
     let edited = edit(&text).filter(|new| {

@@ -108,7 +108,7 @@ pub fn format_report(report: &crate::report::InstallReport, failed_only: bool) -
 
 fn list(installed: bool) -> Result<()> {
     let state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let config = load_config(&config_path)?;
     let profile = config.profiles.get(&state.active_profile).ok_or_else(|| {
         crate::error::HeimdallError::ProfileNotFound {
@@ -197,7 +197,7 @@ fn format_package_line(
 
 fn add(pkg: &str, manager: Option<&str>, no_install: bool, id: Option<u64>) -> Result<()> {
     let state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let mut config = load_config(&config_path)?;
 
     // Determine which manager field to update
@@ -301,7 +301,7 @@ fn add(pkg: &str, manager: Option<&str>, no_install: bool, id: Option<u64>) -> R
 
 fn remove(pkg: &str, no_uninstall: bool) -> Result<()> {
     let state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let mut config = load_config(&config_path)?;
 
     let profile = config

@@ -79,6 +79,15 @@ pub fn run(args: ImportArgs) -> Result<()> {
         }
     };
 
+    if args.output.is_none() {
+        // heimdal.lua may be there instead, and only one can be used.
+        let existing = crate::config::find_config(&path)?;
+        anyhow::ensure!(
+            !existing.exists(),
+            "'{}' already exists. Use --output to specify a different path.",
+            existing.display()
+        );
+    }
     if output_path.exists() {
         anyhow::bail!(
             "'{}' already exists. Use --output to specify a different path.",
