@@ -1,6 +1,7 @@
 pub mod apply;
 pub mod autosync;
 pub mod commit;
+pub mod config;
 #[cfg(target_os = "macos")]
 pub mod defaults;
 pub mod diff;

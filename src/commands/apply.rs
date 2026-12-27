@@ -3,7 +3,7 @@ use colored::Colorize;
 
 use crate::cli::ApplyArgs;
 use crate::config::{CommandContext, PruneMode};
-use crate::hooks::run_hooks;
+use crate::hooks::{run_hooks, HookContext};
 use crate::packages::install_for_profile;
 use crate::progress::{package_problems, tilde, ApplyProgress, Problem};
 use crate::symlink::{
@@ -28,8 +28,7 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
         ApplyProgress::new()
     };
 
-    let unknown_keys = ctx.file.unknown_keys(&ctx.config);
-    for key in &unknown_keys {
+    for key in ctx.file.unknown_keys(&ctx.config) {
         progress.problem(Problem::warning(
             format!("Unknown key '{key}' in {}", ctx.file.name()),
             vec!["heimdal ignores it. Is it a typo?".to_string()],
@@ -74,15 +73,24 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
     // ── Pre-apply hooks ──────────────────────────────────────────────────────
     if !args.packages_only {
         let stage = progress.stage("Pre-apply hooks");
-        run_hooks(&ctx.profile.hooks.pre_apply, args.dry_run, &stage)?;
+        run_hooks(
+            &ctx.profile.hooks.pre_apply,
+            args.dry_run,
+            &stage,
+            HookContext {
+                phase: "pre_apply",
+                dotfiles_dir: &apply_ctx.dotfiles_dir,
+                file: &ctx.file,
+                fingerprints: &mut ctx.state.hook_fingerprints,
+            },
+        )?;
     }
 
     // ── Packages ─────────────────────────────────────────────────────────────
     if !args.dotfiles_only {
         let stage = progress.stage("Packages");
         stage.set_message("checking what's installed");
-        // A condition that is false here would look like a deletion.
-        let mode = if args.no_prune || ctx.file.is_lua() {
+        let mode = if args.no_prune {
             PruneMode::Off
         } else if args.prune {
             PruneMode::Auto
@@ -92,8 +100,8 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
         // Before installing, so a package that moved between managers (say
         // formula to cask) doesn't clash with its old copy.
         let mut outcome = crate::prune::run(
+            &ctx.file,
             &ctx.config,
-            &unknown_keys,
             mode,
             args.dry_run,
             &stage,
@@ -238,7 +246,17 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
             // They may rely on a dotfile that isn't there.
             stage.note("not run, because some dotfiles couldn't be linked");
         } else {
-            run_hooks(hooks, args.dry_run, &stage)?;
+            run_hooks(
+                hooks,
+                args.dry_run,
+                &stage,
+                HookContext {
+                    phase: "post_apply",
+                    dotfiles_dir: &apply_ctx.dotfiles_dir,
+                    file: &ctx.file,
+                    fingerprints: &mut ctx.state.hook_fingerprints,
+                },
+            )?;
         }
     }
 

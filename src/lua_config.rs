@@ -8,6 +8,7 @@
 use crate::config::HeimdalConfig;
 use mlua::{Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, StdLib, Table, Value, VmState};
 use serde_yaml_ng::Value as Yaml;
+use std::collections::HashSet;
 use std::path::{Component, Path};
 
 const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
@@ -15,9 +16,15 @@ const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 const MAX_INSTRUCTIONS: u32 = 50_000_000;
 const MAX_DEPTH: usize = 32;
 
-/// Run the config in `text`. Returns the config, and the table it came from
-/// with every key the user wrote, for finding typos.
-pub fn load(text: &str, path: &Path) -> anyhow::Result<(HeimdalConfig, Yaml)> {
+/// A loaded `heimdal.lua`, kept so that its hook functions can be called.
+pub struct Program {
+    pub(crate) lua: Lua,
+    pub(crate) hooks: Vec<Function>,
+}
+
+/// Run the config in `text`. Returns the config, the table it came from with
+/// every key the user wrote, for finding typos, and the program itself.
+pub fn load(text: &str, path: &Path) -> anyhow::Result<(HeimdalConfig, Yaml, Program)> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let dir = path.parent().unwrap_or(Path::new("."));
     let lua = sandbox(dir).map_err(|e| anyhow::anyhow!("{}", message(&e)))?;
@@ -36,7 +43,8 @@ pub fn load(text: &str, path: &Path) -> anyhow::Result<(HeimdalConfig, Yaml)> {
             value.type_name()
         );
     };
-    let (table, raw) = clean(&lua, &table, "", 0)?;
+    let mut hooks = Vec::new();
+    let (table, raw) = clean(&lua, &table, "", 0, &mut hooks)?;
     let config =
         serde_path_to_error::deserialize(mlua::serde::Deserializer::new(Value::Table(table)))
             .map_err(|e| {
@@ -46,7 +54,11 @@ pub fn load(text: &str, path: &Path) -> anyhow::Result<(HeimdalConfig, Yaml)> {
                     at => anyhow::anyhow!("{name}: {at}: {reason}"),
                 }
             })?;
-    Ok((config, raw))
+    // Hooks do real work, so the limits for loading don't apply to them.
+    lua.remove_hook();
+    lua.set_memory_limit(0)
+        .map_err(|e| anyhow::anyhow!("{}", message(&e)))?;
+    Ok((config, raw, Program { lua, hooks }))
 }
 
 fn sandbox(dir: &Path) -> mlua::Result<Lua> {
@@ -129,6 +141,7 @@ fn glob_in(dir: &Path, pattern: &str) -> mlua::Result<Vec<String>> {
         .filter_map(|p| p.strip_prefix(dir).ok().map(Path::to_owned))
         .filter(|p| !p.starts_with(".git") && !p.starts_with(".heimdal"))
         .filter(|p| !crate::config::FILE_NAMES.iter().any(|n| p == Path::new(n)))
+        .filter(|p| p != Path::new("heimdal.yaml.bak"))
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
     out.sort();
@@ -158,7 +171,13 @@ fn limit_time(lua: &Lua) {
 /// Copy `table`, dropping `false` from lists so that
 /// `{ "git", work and "awscli" }` works, and rejecting what would otherwise
 /// be lost or misread without a word.
-fn clean(lua: &Lua, table: &Table, at: &str, depth: usize) -> anyhow::Result<(Table, Yaml)> {
+fn clean(
+    lua: &Lua,
+    table: &Table,
+    at: &str,
+    depth: usize,
+    hooks: &mut Vec<Function>,
+) -> anyhow::Result<(Table, Yaml)> {
     let here = if at.is_empty() { "the config" } else { at };
     let lua_err = |e: mlua::Error| anyhow::anyhow!("{here}: {}", message(&e));
     anyhow::ensure!(
@@ -195,7 +214,7 @@ fn clean(lua: &Lua, table: &Table, at: &str, depth: usize) -> anyhow::Result<(Ta
             if matches!(v, Value::Boolean(false)) {
                 continue;
             }
-            let (v, r) = clean_value(lua, v, &format!("{at}[{i}]"), depth)?;
+            let (v, r) = clean_value(lua, v, &format!("{at}[{i}]"), depth, hooks)?;
             out.push(v).map_err(lua_err)?;
             raw.push(r);
         }
@@ -209,7 +228,7 @@ fn clean(lua: &Lua, table: &Table, at: &str, depth: usize) -> anyhow::Result<(Ta
         } else {
             format!("{at}.{k}")
         };
-        let (v, r) = clean_value(lua, v, &path, depth)?;
+        let (v, r) = clean_value(lua, v, &path, depth, hooks)?;
         // `{}` could be a list or a table. The config's types settle that,
         // except in list items such as hooks, which come in several shapes.
         // There, only these two fields are tables.
@@ -224,11 +243,36 @@ fn clean(lua: &Lua, table: &Table, at: &str, depth: usize) -> anyhow::Result<(Ta
     Ok((out, Yaml::Mapping(raw)))
 }
 
-fn clean_value(lua: &Lua, v: Value, at: &str, depth: usize) -> anyhow::Result<(Value, Yaml)> {
+fn clean_value(
+    lua: &Lua,
+    v: Value,
+    at: &str,
+    depth: usize,
+    hooks: &mut Vec<Function>,
+) -> anyhow::Result<(Value, Yaml)> {
     Ok(match v {
         Value::Table(t) => {
-            let (t, raw) = clean(lua, &t, at, depth + 1)?;
+            let (t, raw) = clean(lua, &t, at, depth + 1, hooks)?;
             (Value::Table(t), raw)
+        }
+        // Stands in for the function in the config; see `HookEntry::Function`.
+        Value::Function(f) if is_hook(at) => {
+            let info = f.info();
+            let defined = format!(
+                "{}:{}",
+                info.short_src.unwrap_or_default(),
+                info.line_defined.unwrap_or_default()
+            );
+            let stand_in = || -> mlua::Result<(Value, Yaml)> {
+                let t = lua.create_table()?;
+                t.set("lua_hook", hooks.len())?;
+                t.set("at", defined)?;
+                let raw = lua.from_value(Value::Table(t.clone()))?;
+                Ok((Value::Table(t), raw))
+            };
+            let result = stand_in().map_err(|e| anyhow::anyhow!("{at}: {}", message(&e)))?;
+            hooks.push(f);
+            result
         }
         Value::Function(_) => {
             anyhow::bail!("{at} is a function. Did you forget to call it, as in `name()`?")
@@ -242,8 +286,102 @@ fn clean_value(lua: &Lua, v: Value, at: &str, depth: usize) -> anyhow::Result<(V
     })
 }
 
+/// Every name written in the Lua source `text`, outside comments: the words in
+/// its strings and code, such as `awscli` in `if work then add("awscli") end`.
+///
+/// This is how package removal tells a package that a condition left out on
+/// this machine, which is still written in the file, from one the user deleted.
+pub fn names_in(text: &str) -> HashSet<String> {
+    // Characters that appear in package names and ids of any manager.
+    let in_name = |c: char| c.is_alphanumeric() || "-_.@/+:".contains(c);
+    without_comments(text)
+        .split(|c| !in_name(c))
+        .filter(|w| !w.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// `text` with each comment replaced by a space.
+fn without_comments(text: &str) -> String {
+    /// The length of `[[`, `[=[`, ... at the start of `s`, if there is one.
+    fn long_open(s: &str) -> Option<usize> {
+        let level = s
+            .strip_prefix('[')?
+            .bytes()
+            .take_while(|b| *b == b'=')
+            .count();
+        s[1 + level..].starts_with('[').then_some(level + 2)
+    }
+    /// Where the long bracket at the start of `s` ends.
+    fn long_end(s: &str, open: usize) -> usize {
+        let close = format!("]{}]", "=".repeat(open - 2));
+        s[open..]
+            .find(&close)
+            .map_or(s.len(), |i| open + i + close.len())
+    }
+
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let len = if let Some(comment) = rest.strip_prefix("--") {
+            out.push(' ');
+            let end = match long_open(comment) {
+                Some(open) => long_end(comment, open),
+                None => comment.find('\n').unwrap_or(comment.len()),
+            };
+            rest = &comment[end..];
+            continue;
+        } else if let Some(open) = long_open(rest) {
+            long_end(rest, open)
+        } else if c == '"' || c == '\'' {
+            let mut escaped = false;
+            rest[1..]
+                .find(|x| {
+                    let ends = !escaped && (x == c || x == '\n');
+                    escaped = !escaped && x == '\\';
+                    ends
+                })
+                .map_or(rest.len(), |i| i + 2)
+        } else {
+            c.len_utf8()
+        };
+        out.push_str(&rest[..len]);
+        rest = &rest[len..];
+    }
+    out
+}
+
+/// `text` as a Lua string literal.
+pub fn quote(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c if c.is_ascii_control() => out.push_str(&format!("\\{:03}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Whether `at` is an entry in a list of hooks, e.g.
+/// `profiles.work.hooks.post_apply[1]`.
+fn is_hook(at: &str) -> bool {
+    let list = at.strip_suffix(']').and_then(|s| s.rsplit_once('['));
+    let Some((list, _)) = list else { return false };
+    ["pre_apply", "post_apply", "pre_sync", "post_sync"]
+        .iter()
+        .any(|phase| {
+            list.strip_suffix(phase)
+                .is_some_and(|s| s == "hooks." || s.ends_with(".hooks."))
+        })
+}
+
 /// The part of a Lua error that helps the user, without the stack traceback.
-fn message(e: &mlua::Error) -> String {
+pub(crate) fn message(e: &mlua::Error) -> String {
     let text = match e {
         mlua::Error::CallbackError { cause, .. } => return message(cause),
         mlua::Error::RuntimeError(m) => m.clone(),
@@ -265,7 +403,7 @@ mod tests {
     use crate::config::{resolve_profile, HookEntry};
 
     fn run(text: &str) -> anyhow::Result<HeimdalConfig> {
-        load(text, Path::new("/nonexistent/heimdal.lua")).map(|(c, _)| c)
+        load(text, Path::new("/nonexistent/heimdal.lua")).map(|(c, _, _)| c)
     }
 
     fn err(text: &str) -> String {
@@ -417,7 +555,7 @@ profiles:
         }
         let file = dir.path().join("heimdal.lua");
         let get = |body: &str| {
-            let (c, _) = load(&with(body), &file).unwrap();
+            let (c, _, _) = load(&with(body), &file).unwrap();
             let entries = &c.profiles["work"].dotfiles;
             entries
                 .iter()
@@ -434,5 +572,48 @@ profiles:
             get("dotfiles = { heimdal.exists('.config/a') and 'yes', heimdal.exists('no') and 'no' }"),
             ["yes"]
         );
+    }
+
+    #[test]
+    fn names_ignore_comments_but_not_strings() {
+        let names = names_in(
+            r#"
+            local a = "awscli" -- "commented"
+            --[[ "block" ]] add('owner/tap/ketch') --[==[ "deep" ]] "still" ]==]
+            local b = [[ long1
+              -- long2 ]]
+            local c = "a \" -- quoted" .. 'python@3.14'
+            mas = { { id = 803453959 } }
+            local dashes = "--not-a-comment"
+            "#,
+        );
+        for present in [
+            "awscli",
+            "owner/tap/ketch",
+            "long1",
+            "long2",
+            "quoted",
+            "python@3.14",
+            "803453959",
+            "--not-a-comment",
+        ] {
+            assert!(names.contains(present), "{present} missing: {names:?}");
+        }
+        for absent in ["commented", "block", "deep", "still"] {
+            assert!(!names.contains(absent), "{absent} found");
+        }
+        // Unfinished or odd input must not panic.
+        for odd in ["\"abc", "--[[", "[==", "'\\", "é--ü", "--"] {
+            names_in(odd);
+        }
+    }
+
+    #[test]
+    fn quote_round_trips() {
+        let lua = Lua::new();
+        for text in ["plain", "a \"b\" \\ c", "new\nline\r", "\u{1}2", "ünïcode"] {
+            let back: String = lua.load(format!("return {}", quote(text))).eval().unwrap();
+            assert_eq!(back, text);
+        }
     }
 }
