@@ -79,14 +79,113 @@ fn having_both_files_is_an_error() {
 #[test]
 fn commands_never_rewrite_a_lua_config() {
     let home = setup(CONFIG);
-    for args in [
-        &["packages", "add", "jq", "--manager", "homebrew"][..],
-        &["profile", "create", "work"][..],
+    for (args, hint) in [
+        (
+            &["packages", "add", "jq", "--manager", "homebrew"][..],
+            "Add this to profiles.default.packages.homebrew yourself:\n\n    \"jq\",",
+        ),
+        (
+            &["packages", "add", "Slack", "--manager", "mas", "--id", "8"][..],
+            "{ id = 8, name = \"Slack\" },",
+        ),
+        (
+            &["profile", "create", "work", "--extends", "default"][..],
+            "[\"work\"] = { extends = \"default\" },",
+        ),
     ] {
         heimdal(&home, args)
             .failure()
-            .stderr(contains("is a program").and(contains("heimdal.lua")));
+            .stderr(contains("heimdal.lua is a program").and(contains(hint)));
     }
     home.child(".dotfiles/heimdal.lua").assert(CONFIG);
     assert!(!home.path().join(".dotfiles/heimdal.yaml.bak").exists());
+}
+
+const HOOKS: &str = r#"
+local function sync_plugins(run)
+  if run.changed(".config/nvim") then
+    run.sh("echo synced >> ~/log")
+  end
+end
+return {
+  heimdal = { version = "1" },
+  profiles = { default = {
+    dotfiles = { ".vimrc" },
+    hooks = { post_apply = {
+      sync_plugins,
+      function(run)
+        assert(run.sh("echo one; echo err >&2; echo two") == "one\ntwo")
+      end,
+    } },
+  } },
+}
+"#;
+
+#[test]
+fn hook_functions_run_only_when_something_changed() {
+    let home = setup(HOOKS);
+    let nvim = home.child(".dotfiles/.config/nvim/init.lua");
+    nvim.write_str("1").unwrap();
+    let log = home.child("log");
+
+    heimdal(&home, &["apply", "--dry-run"])
+        .success()
+        .stdout(contains("would run the function at heimdal.lua:2"));
+    log.assert(predicate::path::missing());
+
+    heimdal(&home, &["apply"])
+        .success()
+        .stdout(contains("✓ echo synced"));
+    heimdal(&home, &["apply"])
+        .success()
+        .stdout(contains("echo synced").not());
+    log.assert("synced\n");
+
+    nvim.write_str("2").unwrap();
+    heimdal(&home, &["apply"]).success();
+    log.assert("synced\nsynced\n");
+}
+
+#[test]
+fn a_failed_hook_function_is_retried() {
+    let home = setup(&HOOKS.replace("echo synced", "test -e ~/ok && echo synced"));
+    let apply = || heimdal(&home, &["apply"]);
+    apply().failure().stderr(
+        contains("post_apply hook at heimdal.lua:2 failed").and(contains("failed (exit 1)")),
+    );
+    home.child("ok").write_str("").unwrap();
+    apply().success();
+    home.child("log").assert("synced\n");
+}
+
+#[test]
+fn functions_are_only_for_hooks() {
+    let home = setup(
+        "return { heimdal = { version = '1' }, profiles = { default = { ignore = { print } } } }",
+    );
+    heimdal(&home, &["validate"])
+        .failure()
+        .stderr(contains("profiles.default.ignore[1] is a function"));
+}
+
+#[test]
+fn converts_yaml_and_keeps_working() {
+    let home = common::setup_home("default");
+    let yaml = home.child(".dotfiles/heimdal.yaml");
+    yaml.write_str("# mine\nheimdal:\n  version: \"1\"\nprofiles:\n  default:\n    dotfiles:\n      - .vimrc # vim\n")
+        .unwrap();
+    heimdal(&home, &["config", "convert", "--preview"])
+        .success()
+        .stdout(contains("\".vimrc\", -- vim"));
+    assert!(yaml.path().exists());
+
+    heimdal(&home, &["config", "convert"]).success();
+    assert!(!yaml.path().exists());
+    let backups = home.path().join(".heimdal/backups/.dotfiles");
+    assert_eq!(std::fs::read_dir(backups).unwrap().count(), 1);
+    heimdal(&home, &["apply"]).success();
+    assert!(home.path().join(".vimrc").is_symlink());
+    heimdal(&home, &["config", "convert"])
+        .failure()
+        .stderr(contains("already heimdal.lua"));
 }

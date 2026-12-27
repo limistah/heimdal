@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   functions. The `heimdal` table provides `os`, `arch`, `hostname`, `username`,
   `home`, `env(name)`, `exists(path)` and `glob(pattern)`. Loading it can't run
   commands or change files. See `examples/heimdal.lua`.
+  Packages are only offered for removal once their name is gone from the file,
+  so a condition that is false on one machine doesn't uninstall anything.
+  Commands that edit the config, such as `packages add`, say what to change
+  instead of changing a Lua file.
+- Hooks in `heimdal.lua` can be functions. They get a `run` table:
+  `run.sh(command)` runs a command, returns its output, and fails the hook if
+  the command fails; `run.changed(path)` tells whether a file or folder differs
+  from when the hooks last succeeded.
+- `heimdal config convert` turns `heimdal.yaml` into `heimdal.lua`, keeping
+  comments, after checking that both mean the same. `--preview` only prints it.
 
 ## [3.5.0] - 2026-12-27
 

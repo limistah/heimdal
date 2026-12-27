@@ -155,7 +155,14 @@ fn create(name: &str, extends: Option<&str>) -> Result<()> {
         Some(parent) => serde_yaml_ng::Mapping::from_iter([("extends".into(), parent.into())]),
         None => serde_yaml_ng::Mapping::new(),
     };
-    config_edit::save(&config_path, &config, |text| {
+    let body = extends.map_or(String::new(), |p| {
+        format!(" extends = {} ", crate::lua_config::quote(p))
+    });
+    let by_hand = format!(
+        "Add this to profiles yourself:\n\n    [{}] = {{{body}}},\n",
+        crate::lua_config::quote(name)
+    );
+    config_edit::save(&config_path, &config, &by_hand, |text| {
         config_edit::add_entry(text, &["profiles"], name, &entry.into())
     })?;
     success(&format!("Created profile '{}'", name));
@@ -181,7 +188,8 @@ fn clone_profile(source: &str, dest: &str) -> Result<()> {
 
     let entry = serde_yaml_ng::to_value(&source_profile)?;
     config.profiles.insert(dest.to_string(), source_profile);
-    config_edit::save(&config_path, &config, |text| {
+    let by_hand = format!("Copy profiles.{source} to profiles.{dest} yourself.");
+    config_edit::save(&config_path, &config, &by_hand, |text| {
         config_edit::add_entry(text, &["profiles"], dest, &entry)
     })?;
     success(&format!("Cloned '{}' → '{}'", source, dest));

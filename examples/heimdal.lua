@@ -30,7 +30,15 @@ return {
         },
       },
       hooks = {
-        post_apply = { mac and "killall Dock" },
+        post_apply = {
+          mac and "killall Dock",
+          -- A function can decide for itself. run.sh stops the hook on failure.
+          function(run)
+            if run.changed(".config/nvim") then
+              run.sh("nvim --headless '+Lazy! sync' +qa")
+            end
+          end,
+        },
       },
     },
   },
