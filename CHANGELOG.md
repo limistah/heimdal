@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `heimdal.lua`, a programmable alternative to `heimdal.yaml`: a Lua file that
+  returns the same structure, so it can use variables, conditions, loops and
+  functions. The `heimdal` table provides `os`, `arch`, `hostname`, `username`,
+  `home`, `env(name)`, `exists(path)` and `glob(pattern)`. Loading it can't run
+  commands or change files. See `examples/heimdal.lua`.
+
 ## [3.5.0] - 2026-12-27
 
 **Before upgrading:** `apply` and `sync` now exit with an error when a package,

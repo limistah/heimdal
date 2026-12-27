@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct HeimdalConfig {
@@ -334,6 +334,7 @@ pub struct TemplateEntry {
 /// Common context loaded by most commands.
 pub struct CommandContext {
     pub state: crate::state::State,
+    pub file: ConfigFile,
     pub config: HeimdalConfig,
     pub profile: Profile,
 }
@@ -342,11 +343,11 @@ impl CommandContext {
     /// Load state, config, and resolved profile.
     pub fn load() -> anyhow::Result<Self> {
         let state = crate::state::State::load()?;
-        let config_path = state.dotfiles_path.join("heimdal.yaml");
-        let config = load_config(&config_path)?;
+        let (file, config) = load_config_file(&find_config(&state.dotfiles_path)?)?;
         let profile = resolve_profile(&config, &state.active_profile)?;
         Ok(Self {
             state,
+            file,
             config,
             profile,
         })
@@ -356,18 +357,68 @@ impl CommandContext {
     #[allow(dead_code)]
     pub fn load_with_profile(profile_name: &str) -> anyhow::Result<Self> {
         let state = crate::state::State::load()?;
-        let config_path = state.dotfiles_path.join("heimdal.yaml");
-        let config = load_config(&config_path)?;
+        let (file, config) = load_config_file(&find_config(&state.dotfiles_path)?)?;
         let profile = resolve_profile(&config, profile_name)?;
         Ok(Self {
             state,
+            file,
             config,
             profile,
         })
     }
 }
 
+/// Names a config file can have in the dotfiles repo.
+pub const FILE_NAMES: [&str; 2] = ["heimdal.yaml", "heimdal.lua"];
+
+/// The config file in `dotfiles_dir`. When there is none, the path where a new
+/// one would go.
+pub fn find_config(dotfiles_dir: &Path) -> anyhow::Result<PathBuf> {
+    let [yaml, lua] = FILE_NAMES.map(|name| dotfiles_dir.join(name));
+    match (yaml.exists(), lua.exists()) {
+        (true, true) => Err(crate::error::HeimdallError::Config(format!(
+            "{} has both heimdal.yaml and heimdal.lua. Keep one of them.",
+            dotfiles_dir.display()
+        ))
+        .into()),
+        (false, true) => Ok(lua),
+        _ => Ok(yaml),
+    }
+}
+
+/// A config file as the user wrote it.
+pub struct ConfigFile {
+    pub path: PathBuf,
+    /// Everything in the file, including keys heimdal doesn't know.
+    raw: serde_yaml_ng::Value,
+}
+
+impl ConfigFile {
+    pub fn is_lua(&self) -> bool {
+        is_lua(&self.path)
+    }
+
+    /// e.g. "heimdal.yaml", for messages.
+    pub fn name(&self) -> String {
+        let name = self.path.file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
+    }
+
+    /// Keys heimdal doesn't recognize; see [`unknown_keys`].
+    pub fn unknown_keys(&self, config: &HeimdalConfig) -> Vec<String> {
+        unknown_keys(&self.raw, config)
+    }
+}
+
+pub fn is_lua(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "lua")
+}
+
 pub fn load_config(path: &Path) -> anyhow::Result<HeimdalConfig> {
+    load_config_file(path).map(|(_, config)| config)
+}
+
+pub fn load_config_file(path: &Path) -> anyhow::Result<(ConfigFile, HeimdalConfig)> {
     let content = std::fs::read_to_string(path).map_err(|e| {
         crate::error::HeimdallError::Config(format!(
             "Cannot read {}: {}. Run: heimdal init",
@@ -375,8 +426,19 @@ pub fn load_config(path: &Path) -> anyhow::Result<HeimdalConfig> {
             e
         ))
     })?;
-    serde_yaml_ng::from_str(&content)
-        .map_err(|e| crate::error::HeimdallError::Config(e.to_string()).into())
+    let parsed = if is_lua(path) {
+        crate::lua_config::load(&content, path).map_err(|e| e.to_string())
+    } else {
+        serde_yaml_ng::from_str(&content)
+            .and_then(|config| Ok((config, serde_yaml_ng::from_str(&content)?)))
+            .map_err(|e| e.to_string())
+    };
+    let (config, raw) = parsed.map_err(crate::error::HeimdallError::Config)?;
+    let file = ConfigFile {
+        path: path.to_owned(),
+        raw,
+    };
+    Ok((file, config))
 }
 
 pub fn resolve_profile(config: &HeimdalConfig, name: &str) -> anyhow::Result<Profile> {
@@ -605,9 +667,9 @@ pub fn validate_config(config: &HeimdalConfig) -> Vec<String> {
     errors
 }
 
-/// Dotted paths of keys in `yaml` that heimdal doesn't recognize, found by
-/// comparing the file with what survives a round trip through `HeimdalConfig`.
-pub fn unknown_keys(yaml: &str, config: &HeimdalConfig) -> Vec<String> {
+/// Dotted paths of keys in `raw` that heimdal doesn't recognize, found by
+/// comparing the file with what survives in `HeimdalConfig`.
+fn unknown_keys(raw: &serde_yaml_ng::Value, config: &HeimdalConfig) -> Vec<String> {
     use serde_yaml_ng::Value;
 
     fn check(raw: Option<&Value>, known: Option<&Value>, path: &str, out: &mut Vec<String>) {
@@ -621,14 +683,11 @@ pub fn unknown_keys(yaml: &str, config: &HeimdalConfig) -> Vec<String> {
         }
     }
 
-    let (Ok(raw), Ok(known)) = (
-        serde_yaml_ng::from_str::<Value>(yaml),
-        serde_yaml_ng::to_value(config),
-    ) else {
+    let Ok(known) = serde_yaml_ng::to_value(config) else {
         return vec![];
     };
     let mut out = Vec::new();
-    check(Some(&raw), Some(&known), "", &mut out);
+    check(Some(raw), Some(&known), "", &mut out);
     for section in ["packages", "toolchains"] {
         check(
             raw.get(section),
@@ -704,6 +763,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn finds_the_one_config_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let find = || find_config(dir.path()).map(|p| p.file_name().unwrap().to_owned());
+        assert_eq!(find().unwrap(), "heimdal.yaml");
+        std::fs::write(dir.path().join("heimdal.lua"), "").unwrap();
+        assert_eq!(find().unwrap(), "heimdal.lua");
+        std::fs::write(dir.path().join("heimdal.yaml"), "").unwrap();
+        assert!(find().unwrap_err().to_string().contains("both"));
+    }
+
+    #[test]
     fn unknown_keys_are_reported_at_every_level() {
         let yaml = r#"
 heimdal: { version: "1" }
@@ -715,7 +785,10 @@ profiles:
     packages: { homebrew_cask: [slack] }
 "#;
         assert_eq!(
-            unknown_keys(yaml, &serde_yaml_ng::from_str(yaml).unwrap()),
+            unknown_keys(
+                &serde_yaml_ng::from_str(yaml).unwrap(),
+                &serde_yaml_ng::from_str(yaml).unwrap()
+            ),
             [
                 "packages.brew",
                 "pakages",

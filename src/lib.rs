@@ -11,6 +11,7 @@ pub mod hooks;
 pub mod import;
 pub mod key;
 pub mod lock;
+pub mod lua_config;
 pub mod packages;
 pub mod privilege;
 pub mod progress;

@@ -195,7 +195,7 @@ pub struct ImportArgs {
 
 #[derive(Args)]
 pub struct ValidateArgs {
-    #[arg(short, long, help = "Path to heimdal.yaml")]
+    #[arg(short, long, help = "Path to heimdal.yaml or heimdal.lua")]
     pub config: Option<String>,
 }
 

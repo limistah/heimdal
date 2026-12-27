@@ -1,5 +1,5 @@
 use crate::cli::TemplateCmd;
-use crate::config::{load_config, resolve_profile};
+use crate::config::{find_config, load_config, resolve_profile};
 use crate::state::State;
 use crate::templates::{build_vars, render_redacted, render_string};
 use crate::utils::info;
@@ -19,7 +19,7 @@ pub fn run(action: TemplateCmd) -> Result<()> {
 
 fn list() -> Result<()> {
     let state = State::load()?;
-    let config = load_config(&state.dotfiles_path.join("heimdal.yaml"))?;
+    let config = load_config(&find_config(&state.dotfiles_path)?)?;
     let profile = resolve_profile(&config, &state.active_profile)?;
     if profile.templates.is_empty() {
         info("No templates configured for this profile.");
@@ -33,7 +33,7 @@ fn list() -> Result<()> {
 
 fn preview(src_name: &str, profile_name: Option<&str>, show_secrets: bool) -> Result<()> {
     let state = State::load()?;
-    let config = load_config(&state.dotfiles_path.join("heimdal.yaml"))?;
+    let config = load_config(&find_config(&state.dotfiles_path)?)?;
     let prof_name = profile_name.unwrap_or(&state.active_profile);
     let profile = resolve_profile(&config, prof_name)?;
 
@@ -62,7 +62,7 @@ fn preview(src_name: &str, profile_name: Option<&str>, show_secrets: bool) -> Re
 
 fn variables(profile_name: Option<&str>) -> Result<()> {
     let state = State::load()?;
-    let config = load_config(&state.dotfiles_path.join("heimdal.yaml"))?;
+    let config = load_config(&find_config(&state.dotfiles_path)?)?;
     let prof_name = profile_name.unwrap_or(&state.active_profile);
     let profile = resolve_profile(&config, prof_name)?;
 
