@@ -714,7 +714,7 @@ dependencies = [
  "serial_test",
  "shellexpand",
  "tempfile",
- "thiserror 1.0.69",
+ "thiserror 2.0.24",
  "uuid",
  "vt100",
  "walkdir",
