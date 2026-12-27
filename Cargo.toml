@@ -45,7 +45,7 @@ blake3 = "1.5"
 rand = "0.8"
 argon2 = "0.5"
 hex = "0.4"
-base64 = "0.22"
+base64 = "0.23"
 keyring = { version = "3.2", features = ["apple-native", "windows-native", "linux-native"] }
 libc = "0.2"
 
