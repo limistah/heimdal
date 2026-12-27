@@ -89,7 +89,7 @@ fn prune_removes_only_recorded_packages_deleted_from_config() {
     );
     heimdal(&home, &["apply", "--prune"])
         .success()
-        .stdout(contains("Removed tmux"));
+        .stdout(contains("- tmux"));
     assert_eq!(installed(&home), "git\nmine\n");
     assert_eq!(recorded(&home), r#"["git"]"#);
 }
@@ -109,7 +109,7 @@ fn dry_run_and_no_prune_change_nothing() {
     let home = setup("{ homebrew: [git] }", r#""git","tmux""#, "git\ntmux\n");
     heimdal(&home, &["apply", "--prune", "--dry-run"])
         .success()
-        .stdout(contains("Would uninstall"));
+        .stdout(contains("Preview").and(contains("- tmux")));
     heimdal(&home, &["apply", "--no-prune"])
         .success()
         .stdout(contains("tmux").not());
@@ -130,7 +130,7 @@ fn package_needed_by_another_is_kept() {
     let home = setup("{ homebrew: [git] }", r#""git","needed""#, "git\nneeded\n");
     heimdal(&home, &["apply", "--prune"])
         .success()
-        .stderr(contains("Kept needed"));
+        .stdout(contains("kept needed"));
     assert_eq!(installed(&home), "git\nneeded\n");
 }
 
@@ -168,7 +168,7 @@ fn sync_pulls_a_deletion_and_removes_the_package() {
 
     heimdal(&home, &["sync"])
         .success()
-        .stdout(contains("Removed tmux").and(contains("Sync complete")));
+        .stdout(contains("- tmux").and(contains("Sync complete")));
     assert_eq!(installed(&home), "git\n");
     // sync's final save must keep what apply recorded.
     assert_eq!(recorded(&home), r#"["git"]"#);

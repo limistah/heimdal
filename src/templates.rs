@@ -131,6 +131,21 @@ pub fn build_vars(explicit: &HashMap<String, String>, env_prefix: &str) -> HashM
     vars
 }
 
+/// Error when a template's destination is the user's own file.
+pub const NOT_OURS: &str =
+    "has changes heimdal didn't make, so it wasn't updated from its template";
+
+/// What `render_file` did, or in a dry run would do.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Rendered {
+    Created,
+    Updated,
+    Unchanged,
+    /// Dry run only: the template has secrets, which a preview doesn't read, so
+    /// it can't be compared with the existing file.
+    NotCompared,
+}
+
 /// How to treat an existing file that heimdal didn't render.
 #[derive(Clone, Copy)]
 pub struct RenderOptions<'a> {
@@ -149,51 +164,64 @@ pub fn render_file(
     explicit: &HashMap<String, String>,
     opts: RenderOptions,
     rendered: &mut BTreeMap<PathBuf, String>,
-) -> Result<()> {
+) -> Result<Rendered> {
     let content = std::fs::read_to_string(src)
         .map_err(|e| anyhow::anyhow!("Cannot read template '{}': {}", src.display(), e))?;
 
+    let has_secret = uses_secret(&content, explicit);
     if opts.dry_run {
-        println!("--- [dry-run] Would write: {} ---", dest.display());
-        print!("{}", render_redacted(&content, explicit));
-        return Ok(());
+        for line in render_redacted(&content, explicit).lines() {
+            crate::utils::verbose(line);
+        }
+        if has_secret && dest.symlink_metadata().is_ok() {
+            return Ok(Rendered::NotCompared);
+        } else if has_secret {
+            return Ok(Rendered::Created);
+        }
     }
 
     let output = render_string(&content, &build_vars(explicit, "env"));
-    let has_secret = uses_secret(&content, explicit);
     let hash = |bytes: &[u8]| blake3::hash(bytes).to_hex().to_string();
 
     let meta = std::fs::symlink_metadata(dest).ok();
     let is_file = meta.as_ref().is_some_and(|m| m.is_file());
+    let mut result = Rendered::Created;
     if meta.is_some() {
         let current = is_file.then(|| std::fs::read(dest)).transpose()?;
+        result = if current.as_deref() == Some(output.as_bytes()) {
+            Rendered::Unchanged
+        } else {
+            Rendered::Updated
+        };
         let ours = current.as_ref().is_some_and(|c| {
             c == output.as_bytes() || rendered.get(dest).is_some_and(|h| *h == hash(c))
         });
         if !ours {
+            if opts.dry_run && (opts.backup || opts.force) {
+                return Ok(result);
+            }
             if opts.backup {
                 let backup = crate::symlink::backup_path(dest, opts.home_dir);
                 crate::utils::ensure_parent_exists(&backup)?;
                 std::fs::rename(dest, &backup)?;
                 crate::utils::info(&format!(
-                    "Backed up {} to {}",
-                    dest.display(),
-                    backup.display()
+                    "Saved the original {} as {}",
+                    crate::progress::tilde(dest),
+                    crate::progress::tilde(&backup)
                 ));
             } else if !opts.force {
-                anyhow::bail!(
-                    "{} has changes heimdal didn't make. Use --force to overwrite or --backup \
-                     to save the original",
-                    dest.display()
-                );
+                anyhow::bail!("{NOT_OURS}");
             }
         }
     }
 
+    if opts.dry_run {
+        return Ok(result);
+    }
     crate::utils::ensure_parent_exists(dest)?;
     write_private(dest, output.as_bytes(), has_secret, is_file)?;
     rendered.insert(dest.to_owned(), hash(output.as_bytes()));
-    Ok(())
+    Ok(result)
 }
 
 /// Write through a temp file that is owner-only from the start, so a secret is

@@ -26,6 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `heimdal validate` now fails on keys heimdal doesn't recognize (such as
   `homebrew_cask:`), and `apply` warns about them. They were silently ignored.
 - Building heimdal now needs Rust 1.88 or newer.
+- New output for `heimdal apply` and `sync`. It lists what changed, section by
+  section, then anything that needs your attention with its reason and the next
+  step, then a one-line summary. Things that were already fine are only counted
+  (`--verbose` lists them), and `--quiet` prints only problems.
+- After a dotfile conflict, `apply` now carries on with templates, so that all
+  problems are reported together. Post-apply hooks are skipped in that case.
+- Packages listed for another operating system no longer cause a warning.
 
 ### Fixed
 
@@ -56,6 +63,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Auto-sync through cron ran at the wrong times for intervals of an hour or
   more. Intervals cron can't express are now rejected, and failures to install
   the systemd timer or cron entry are reported.
+- `apply` repeated its step lines, and erased the warning itself, whenever
+  something printed a message while it was running.
+- `apply` printed nothing when its output was piped or logged, so auto-sync
+  logs were empty.
 
 ### Security
 

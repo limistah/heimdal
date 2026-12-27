@@ -174,7 +174,7 @@ fn missing_template_makes_apply_fail() {
     std::fs::remove_file(home.path().join(".dotfiles/.gitconfig.tmpl")).unwrap();
     apply(&home, &[])
         .failure()
-        .stderr(predicate::str::contains("1 template(s) failed"));
+        .stderr(predicate::str::contains("1 problem"));
 }
 
 #[test]
@@ -184,7 +184,7 @@ fn dry_run_and_preview_hide_secrets() {
         .write_str("a={{ secret:tok }} b={{ env.MY_API_TOKEN }}")
         .unwrap();
     for args in [
-        &["apply", "--dry-run"][..],
+        &["apply", "--dry-run", "--verbose"][..],
         &["template", "preview", ".gitconfig.tmpl"][..],
     ] {
         Command::cargo_bin("heimdal")

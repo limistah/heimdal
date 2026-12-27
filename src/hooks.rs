@@ -5,14 +5,9 @@ use std::sync::mpsc;
 use anyhow::Result;
 
 use crate::config::HookEntry;
-use crate::progress::{HookViewport, StageBar};
+use crate::progress::StageBar;
 
-pub fn run_hooks(
-    hooks: &[HookEntry],
-    dry_run: bool,
-    stage_bar: &StageBar,
-    viewport: &mut HookViewport,
-) -> Result<()> {
+pub fn run_hooks(hooks: &[HookEntry], dry_run: bool, stage: &StageBar) -> Result<()> {
     for hook in hooks {
         let (cmd, fail_on_error, os_filter): (&str, bool, &[String]) = match hook {
             HookEntry::Simple(s) => (s.as_str(), true, &[]),
@@ -36,11 +31,11 @@ pub fn run_hooks(
         }
 
         if dry_run {
-            crate::utils::info(&format!("Would run hook: {}", cmd));
+            stage.note(format!("would run {cmd}"));
             continue;
         }
 
-        stage_bar.set_hook_name(cmd);
+        let mut viewport = stage.hook_viewport(cmd);
 
         let mut child = std::process::Command::new("sh")
             .args(["-c", cmd])
@@ -78,7 +73,7 @@ pub fn run_hooks(
 
         if !status.success() {
             let code = status.code().unwrap_or(-1);
-            viewport.flush_above();
+            viewport.failed(code);
             if fail_on_error {
                 return Err(crate::error::HeimdallError::HookFailed {
                     command: cmd.to_string(),
@@ -86,10 +81,10 @@ pub fn run_hooks(
                 }
                 .into());
             } else {
-                crate::utils::warning(&format!("Hook failed (ignored): {} (exit {})", cmd, code));
+                stage.note("failure ignored (fail_on_error: false)");
             }
         } else {
-            viewport.clear();
+            viewport.succeeded();
         }
     }
     Ok(())
@@ -100,61 +95,33 @@ mod tests {
     use super::*;
     use crate::progress::ApplyProgress;
 
-    #[test]
-    fn run_hooks_empty_list_is_ok() {
-        let p = ApplyProgress::new(2);
-        let stage = p.stage(1, "Hooks");
-        let mut vp = stage.hook_viewport();
-        assert!(run_hooks(&[], false, &stage, &mut vp).is_ok());
+    fn run(hooks: &[HookEntry], dry_run: bool) -> Result<()> {
+        run_hooks(hooks, dry_run, &ApplyProgress::noop().stage("test"))
+    }
+
+    fn full(command: &str, os: &[&str], fail_on_error: bool) -> HookEntry {
+        HookEntry::Full {
+            command: command.to_string(),
+            description: None,
+            os: os.iter().map(|s| s.to_string()).collect(),
+            fail_on_error,
+        }
     }
 
     #[test]
-    fn run_hooks_dry_run_skips_execution() {
-        let hook = HookEntry::Simple("exit 1".to_string());
-        let p = ApplyProgress::new(2);
-        let stage = p.stage(1, "Hooks");
-        let mut vp = stage.hook_viewport();
-        // Would fail if actually run; dry_run must skip it
-        assert!(run_hooks(&[hook], true, &stage, &mut vp).is_ok());
+    fn dry_run_does_not_execute() {
+        run(&[HookEntry::Simple("exit 1".to_string())], true).unwrap();
     }
 
     #[test]
-    fn run_hooks_captures_stdout_into_viewport() {
-        let hook = HookEntry::Simple("printf 'hello\\nworld\\n'".to_string());
-        let p = ApplyProgress::new(2);
-        let stage = p.stage(1, "Hooks");
-        let mut vp = stage.hook_viewport();
-        run_hooks(&[hook], false, &stage, &mut vp).unwrap();
-        // After success, viewport is cleared
-        assert!(vp.bars.is_empty());
-        assert!(vp.buffer.is_empty());
+    fn success_and_failure() {
+        run(&[HookEntry::Simple("echo hello".to_string())], false).unwrap();
+        assert!(run(&[full("exit 1", &[], true)], false).is_err());
+        run(&[full("exit 1", &[], false)], false).unwrap();
     }
 
     #[test]
-    fn run_hooks_fail_on_error_true_returns_err() {
-        let hook = HookEntry::Simple("exit 42".to_string());
-        let p = ApplyProgress::new(2);
-        let stage = p.stage(1, "Hooks");
-        let mut vp = stage.hook_viewport();
-        let result = run_hooks(&[hook], false, &stage, &mut vp);
-        assert!(result.is_err());
-        // After failure, viewport is cleared (flush_above was called)
-        assert!(vp.bars.is_empty());
-    }
-
-    #[test]
-    fn run_hooks_fail_on_error_false_continues() {
-        use crate::config::HookEntry;
-        let hook = HookEntry::Full {
-            command: "exit 1".to_string(),
-            fail_on_error: false,
-            os: vec![],
-            description: None, // NOTE: field is "description", NOT "name"
-        };
-        let p = ApplyProgress::new(2);
-        let stage = p.stage(1, "Hooks");
-        let mut vp = stage.hook_viewport();
-        // Should NOT return an error
-        assert!(run_hooks(&[hook], false, &stage, &mut vp).is_ok());
+    fn skips_other_os() {
+        run(&[full("exit 1", &["not-an-os"], true)], false).unwrap();
     }
 }

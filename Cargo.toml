@@ -58,6 +58,7 @@ serial_test = "3.0"
 assert_cmd = "2.0"
 predicates = "3.0"
 assert_fs = "1.1"
+vt100 = "0.16"
 
 [profile.release]
 opt-level = "z"
