@@ -232,8 +232,14 @@ fn clean(
         // `{}` could be a list or a table. The config's types settle that,
         // except in list items such as hooks, which come in several shapes.
         // There, only these two fields are tables.
+        // (Not `t.is_empty()`: in mlua 0.10 that can overrun Lua's stack.)
+        let empty = match &r {
+            Yaml::Mapping(m) => m.is_empty(),
+            Yaml::Sequence(s) => s.is_empty(),
+            _ => false,
+        };
         if let Value::Table(t) = &v {
-            if t.is_empty() && at.contains('[') && !["when", "vars"].contains(&k.as_str()) {
+            if empty && at.contains('[') && !["when", "vars"].contains(&k.as_str()) {
                 t.set_metatable(Some(lua.array_metatable()));
             }
         }
@@ -500,6 +506,20 @@ profiles:
         assert!(e.contains("profiles.work.dotfiles is a function"), "{e}");
         let e = err("local t = {}; t.t = t; return t");
         assert!(e.contains("contain itself"), "{e}");
+    }
+
+    /// Lua keeps the values in use on a stack that grows in steps. Being off
+    /// by one there only shows at certain sizes, so go through all of them.
+    #[test]
+    fn loads_configs_of_any_size() {
+        for n in 0..200 {
+            let list = "'x', ".repeat(n);
+            let c = run(&with(&format!(
+                "ignore = {{ {list} }}, dotfiles = {{ {{ source = 'a', target = 'b', when = {{ os = {{ {list} }} }} }} }}"
+            )))
+            .unwrap();
+            assert_eq!(c.profiles["work"].ignore.len(), n);
+        }
     }
 
     #[test]
