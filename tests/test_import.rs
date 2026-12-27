@@ -3,6 +3,8 @@ use assert_fs::prelude::*;
 use assert_fs::TempDir;
 use predicates::prelude::*;
 
+mod common;
+
 // ── helper ────────────────────────────────────────────────────────────────────
 
 fn stow_dotfiles() -> TempDir {
@@ -35,6 +37,7 @@ fn dotbot_dotfiles() -> TempDir {
 
 #[test]
 fn test_import_help() {
+    common::isolate();
     Command::cargo_bin("heimdal")
         .unwrap()
         .args(["import", "--help"])
@@ -46,6 +49,7 @@ fn test_import_help() {
 
 #[test]
 fn test_import_detects_stow() {
+    common::isolate();
     let dir = stow_dotfiles();
     Command::cargo_bin("heimdal")
         .unwrap()
@@ -64,6 +68,7 @@ fn test_import_detects_stow() {
 
 #[test]
 fn test_import_detects_dotbot() {
+    common::isolate();
     let dir = dotbot_dotfiles();
     Command::cargo_bin("heimdal")
         .unwrap()
@@ -82,6 +87,7 @@ fn test_import_detects_dotbot() {
 
 #[test]
 fn test_import_auto_detects_stow_from_stowrc() {
+    common::isolate();
     let dir = stow_dotfiles();
     Command::cargo_bin("heimdal")
         .unwrap()
@@ -102,6 +108,7 @@ fn test_import_auto_detects_stow_from_stowrc() {
 
 #[test]
 fn test_import_stow_produces_valid_yaml() {
+    common::isolate();
     let dir = stow_dotfiles();
     let output_dir = TempDir::new().unwrap();
     let output_path = output_dir.path().join("heimdal.yaml");
@@ -137,6 +144,7 @@ fn test_import_stow_produces_valid_yaml() {
 
 #[test]
 fn test_import_dotbot_produces_valid_yaml() {
+    common::isolate();
     let dir = dotbot_dotfiles();
     let output_dir = TempDir::new().unwrap();
     let output_path = output_dir.path().join("heimdal.yaml");
@@ -162,6 +170,7 @@ fn test_import_dotbot_produces_valid_yaml() {
 
 #[test]
 fn test_import_preview_does_not_write_file() {
+    common::isolate();
     let dir = stow_dotfiles();
     let output_dir = TempDir::new().unwrap();
     let output_path = output_dir.path().join("heimdal.yaml");
@@ -187,6 +196,7 @@ fn test_import_preview_does_not_write_file() {
 
 #[test]
 fn test_import_unknown_tool_fails() {
+    common::isolate();
     let dir = TempDir::new().unwrap();
     Command::cargo_bin("heimdal")
         .unwrap()
