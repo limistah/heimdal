@@ -228,6 +228,14 @@ fn clean(
             format!("{at}.{k}")
         };
         let (v, r) = clean_value(lua, v, &path, depth, hooks)?;
+        // `{}` could be a list or a table. The config's types settle that,
+        // except in list items such as hooks, which come in several shapes.
+        // There, only these two fields are tables.
+        if let Value::Table(t) = &v {
+            if t.is_empty() && at.contains('[') && !["when", "vars"].contains(&k.as_str()) {
+                t.set_metatable(Some(lua.array_metatable()));
+            }
+        }
         out.set(k.as_str(), v).map_err(lua_err)?;
         raw.insert(Yaml::from(k), r);
     }
@@ -419,9 +427,9 @@ mod tests {
                 base = {},
                 work = {
                   extends = "base",
-                  dotfiles = { ".vimrc", { source = "a", target = "~/a", when = { os = { "linux" } } } },
+                  dotfiles = { ".vimrc", { source = "a", target = "~/a", when = { os = { "linux" } } }, { source = "b", target = "~/b", when = { os = {} } } },
                   packages = { homebrew = tools, mas = { { id = 42, name = "Slack" } } },
-                  hooks = { post_apply = { "echo hi", { command = "x", fail_on_error = false } } },
+                  hooks = { post_apply = { "echo hi", { command = "x", os = {}, fail_on_error = false } } },
                   templates = { { src = "t", dest = "~/t", vars = { name = "me" } } },
                 },
               },
@@ -434,9 +442,9 @@ profiles:
   base: {}
   work:
     extends: base
-    dotfiles: [.vimrc, { source: a, target: ~/a, when: { os: [linux] } }]
+    dotfiles: [.vimrc, { source: a, target: ~/a, when: { os: [linux] } }, { source: b, target: ~/b, when: { os: [] } }]
     packages: { homebrew: [git, go, rust], mas: [{ id: 42, name: Slack }] }
-    hooks: { post_apply: ["echo hi", { command: x, fail_on_error: false }] }
+    hooks: { post_apply: ["echo hi", { command: x, os: [], fail_on_error: false }] }
     templates: [{ src: t, dest: ~/t, vars: { name: me } }]
 "#;
         let from_yaml: HeimdalConfig = serde_yaml_ng::from_str(yaml).unwrap();
