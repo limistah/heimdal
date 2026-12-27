@@ -124,6 +124,14 @@ pub struct ApplyArgs {
     pub dotfiles_only: bool,
     #[arg(long, help = "Only install packages, skip symlinks")]
     pub packages_only: bool,
+    #[arg(
+        long,
+        conflicts_with = "no_prune",
+        help = "Uninstall packages deleted from heimdal.yaml without asking"
+    )]
+    pub prune: bool,
+    #[arg(long, help = "Don't check for packages deleted from heimdal.yaml")]
+    pub no_prune: bool,
 }
 
 #[derive(Args, Default)]
@@ -139,6 +147,14 @@ pub struct StatusArgs {
 pub struct SyncArgs {
     #[arg(short = 'n', long, help = "Preview without making changes")]
     pub dry_run: bool,
+    #[arg(
+        long,
+        conflicts_with = "no_prune",
+        help = "Uninstall packages deleted from heimdal.yaml without asking"
+    )]
+    pub prune: bool,
+    #[arg(long, help = "Don't check for packages deleted from heimdal.yaml")]
+    pub no_prune: bool,
 }
 
 #[derive(Args, Default)]

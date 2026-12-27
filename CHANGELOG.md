@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `heimdal apply` and `heimdal sync` now check for packages that were deleted
+  from `heimdal.yaml` and uninstall them. Only packages heimdal itself has
+  recorded are considered, and only once no profile declares them. By default
+  it lists them and asks; set `prune: auto` in `heimdal.yaml` (or pass
+  `--prune`) to skip the question, or `prune: off` (`--no-prune`) to disable
+  the check. Packages that something else still depends on are kept.
+  `heimdal status --packages` lists what is waiting to be removed.
+
 ### Fixed
 
 - `heimdal sync` (and therefore auto-sync) always failed with "Heimdal is
