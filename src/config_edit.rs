@@ -9,15 +9,18 @@ use crate::config::{write_config, HeimdalConfig};
 use serde_yaml_ng::Value;
 use std::path::Path;
 
-/// Save `config` to `path` by applying `edit` to the current text.
+/// Save `config` to `path` by applying `edit` to the current text. A Lua
+/// config is a program, so it's left alone; the error then tells the user what
+/// to change, as described by `by_hand`.
 pub fn save(
     path: &Path,
     config: &HeimdalConfig,
+    by_hand: &str,
     edit: impl FnOnce(&str) -> Option<String>,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
         !crate::config::is_lua(path),
-        "{} is a program, so heimdal doesn't change it. Edit it yourself.",
+        "{} is a program, so heimdal doesn't change it. {by_hand}",
         path.display()
     );
     let text = std::fs::read_to_string(path)?;
@@ -293,7 +296,7 @@ parallel_jobs: 2 # slow disk
             .apt
             .push("y".into());
         let at = ["profiles", "a", "packages", "apt"];
-        save(&path, &config, |t| add_item(t, &at, &Value::from("y"))).unwrap();
+        save(&path, &config, "", |t| add_item(t, &at, &Value::from("y"))).unwrap();
 
         let saved = crate::config::load_config(&path).unwrap();
         assert_eq!(saved.profiles["a"].packages.apt, ["x", "y"]);

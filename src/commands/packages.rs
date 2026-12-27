@@ -253,7 +253,14 @@ fn add(pkg: &str, manager: Option<&str>, no_install: bool, id: Option<u64>) -> R
             ("name".into(), pkg.into()),
         ]);
         let path = ["profiles", &state.active_profile, "packages", "mas"];
-        config_edit::save(&config_path, &config, |text| {
+        let by_hand = by_hand_add(
+            &path,
+            &format!(
+                "{{ id = {app_id}, name = {} }}",
+                crate::lua_config::quote(pkg)
+            ),
+        );
+        config_edit::save(&config_path, &config, &by_hand, |text| {
             config_edit::add_item(text, &path, &item.into())
         })?;
         success(&format!("Added '{}' (id {}) to mas packages", pkg, app_id));
@@ -288,7 +295,8 @@ fn add(pkg: &str, manager: Option<&str>, no_install: bool, id: Option<u64>) -> R
     list.push(pkg.to_string());
     let field = mgr.replace("homebrew-cask", "homebrew_casks");
     let path = ["profiles", &state.active_profile, "packages", &field];
-    config_edit::save(&config_path, &config, |text| {
+    let by_hand = by_hand_add(&path, &crate::lua_config::quote(pkg));
+    config_edit::save(&config_path, &config, &by_hand, |text| {
         config_edit::add_item(text, &path, &pkg.into())
     })?;
     success(&format!("Added '{}' to {} packages", pkg, mgr));
@@ -297,6 +305,11 @@ fn add(pkg: &str, manager: Option<&str>, no_install: bool, id: Option<u64>) -> R
         info(&format!("Run 'heimdal apply' to install '{}'.", pkg));
     }
     Ok(())
+}
+
+/// What to add to `heimdal.lua`, for [`config_edit::save`].
+fn by_hand_add(path: &[&str], item: &str) -> String {
+    format!("Add this to {} yourself:\n\n    {item},\n", path.join("."))
 }
 
 fn remove(pkg: &str, no_uninstall: bool) -> Result<()> {
@@ -357,7 +370,10 @@ fn remove(pkg: &str, no_uninstall: bool) -> Result<()> {
                     .and_then(|i| i.as_u64())
                     .is_some_and(|i| i.to_string() == pkg)
         };
-        config_edit::save(&config_path, &config, |text| {
+        let by_hand = format!(
+            "Delete '{pkg}' from it yourself. The next 'heimdal apply' then offers to uninstall it."
+        );
+        config_edit::save(&config_path, &config, &by_hand, |text| {
             edited_fields.iter().try_fold(text.to_string(), |t, field| {
                 let path = ["profiles", &state.active_profile, "packages", field];
                 config_edit::remove_items(&t, &path, is_pkg)

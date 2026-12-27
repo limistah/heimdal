@@ -31,9 +31,9 @@ jobs:
       - name: Build release
         run: cargo build --release --locked
 
-  # The same static builds release.yml makes, so they can't first fail there.
-  static-build:
-    name: Static build (${{ matrix.target }})
+  # The same builds release.yml makes, so they can't first fail there.
+  release-build:
+    name: Release build (${{ matrix.target }})
     strategy:
       fail-fast: false
       matrix:
@@ -42,6 +42,9 @@ jobs:
             os: ubuntu-latest
           - target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
+          # Cross-compiled, as macOS runners are ARM.
+          - target: x86_64-apple-darwin
+            os: macos-latest
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -52,10 +55,12 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - name: Install musl tools
+        if: contains(matrix.target, 'musl')
         run: sudo apt-get update -q && sudo apt-get install -y musl-tools
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Load a Lua config
+        if: contains(matrix.target, 'musl')
         run: |
           bin=target/${{ matrix.target }}/release/heimdal
           $bin validate --config examples/heimdal.lua

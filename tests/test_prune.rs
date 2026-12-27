@@ -176,3 +176,22 @@ fn sync_pulls_a_deletion_and_removes_the_package() {
     let state: serde_json::Value = serde_json::from_str(&state).unwrap();
     assert!(!state["last_apply"].is_null() && !state["last_sync"].is_null());
 }
+
+/// `off` is left out by a condition, `gone` is commented out.
+#[test]
+fn lua_config_keeps_packages_it_still_mentions() {
+    let home = setup("{}", r#""git","off","gone""#, "git\noff\ngone\n");
+    std::fs::remove_file(home.path().join("dots/heimdal.yaml")).unwrap();
+    home.child("dots/heimdal.lua")
+        .write_str(
+            "return { heimdal = { version = '1' }, prune = 'auto', profiles = { default = {\n\
+             dotfiles = { '.vimrc' },\n\
+             packages = { homebrew = { 'git', heimdal.os == 'plan9' and 'off' --[[, 'gone']] } },\n\
+             } } }",
+        )
+        .unwrap();
+    heimdal(&home, &["apply"])
+        .success()
+        .stdout(contains("- gone").and(contains("no longer in heimdal.lua")));
+    assert_eq!(installed(&home), "git\noff\n");
+}

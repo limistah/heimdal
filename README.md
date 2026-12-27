@@ -144,6 +144,34 @@ prune: ask    # ask (default) | auto (uninstall without asking) | off
 
 Use `--prune` or `--no-prune` to override this for one run. Background auto-sync has no terminal to ask in, so it only removes packages with `prune: auto`.
 
+### Programmable Config
+
+Prefer code? Use `heimdal.lua` instead of `heimdal.yaml`. It returns the same structure, so you can use variables, conditions and loops:
+
+```lua
+local mac = heimdal.os == "macos"
+return {
+  heimdal = { version = "1" },
+  profiles = {
+    default = {
+      packages = { common = { "git", "ripgrep", mac and "mas" } },
+      dotfiles = heimdal.glob(".config/*"),
+      hooks = {
+        post_apply = {
+          function(run)
+            if run.changed(".config/nvim") then
+              run.sh("nvim --headless '+Lazy! sync' +qa")
+            end
+          end,
+        },
+      },
+    },
+  },
+}
+```
+
+`heimdal config convert` turns your existing YAML file into Lua. See [`examples/heimdal.lua`](examples/heimdal.lua).
+
 ### Search & Install
 ```bash
 # Search via the native OS package manager
