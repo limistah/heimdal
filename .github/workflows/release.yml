@@ -9,6 +9,9 @@ env:
   CARGO_TERM_COLOR: always
   BINARY_NAME: heimdal
 
+permissions:
+  contents: read
+
 jobs:
   version:
     name: Check tag matches Cargo.toml
