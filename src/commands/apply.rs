@@ -28,8 +28,7 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
         ApplyProgress::new()
     };
 
-    let unknown_keys = ctx.file.unknown_keys(&ctx.config);
-    for key in &unknown_keys {
+    for key in ctx.file.unknown_keys(&ctx.config) {
         progress.problem(Problem::warning(
             format!("Unknown key '{key}' in {}", ctx.file.name()),
             vec!["heimdal ignores it. Is it a typo?".to_string()],
@@ -81,8 +80,7 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
     if !args.dotfiles_only {
         let stage = progress.stage("Packages");
         stage.set_message("checking what's installed");
-        // A condition that is false here would look like a deletion.
-        let mode = if args.no_prune || ctx.file.is_lua() {
+        let mode = if args.no_prune {
             PruneMode::Off
         } else if args.prune {
             PruneMode::Auto
@@ -92,8 +90,8 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
         // Before installing, so a package that moved between managers (say
         // formula to cask) doesn't clash with its old copy.
         let mut outcome = crate::prune::run(
+            &ctx.file,
             &ctx.config,
-            &unknown_keys,
             mode,
             args.dry_run,
             &stage,

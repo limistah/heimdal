@@ -79,13 +79,23 @@ fn having_both_files_is_an_error() {
 #[test]
 fn commands_never_rewrite_a_lua_config() {
     let home = setup(CONFIG);
-    for args in [
-        &["packages", "add", "jq", "--manager", "homebrew"][..],
-        &["profile", "create", "work"][..],
+    for (args, hint) in [
+        (
+            &["packages", "add", "jq", "--manager", "homebrew"][..],
+            "Add this to profiles.default.packages.homebrew yourself:\n\n    \"jq\",",
+        ),
+        (
+            &["packages", "add", "Slack", "--manager", "mas", "--id", "8"][..],
+            "{ id = 8, name = \"Slack\" },",
+        ),
+        (
+            &["profile", "create", "work", "--extends", "default"][..],
+            "[\"work\"] = { extends = \"default\" },",
+        ),
     ] {
         heimdal(&home, args)
             .failure()
-            .stderr(contains("is a program").and(contains("heimdal.lua")));
+            .stderr(contains("heimdal.lua is a program").and(contains(hint)));
     }
     home.child(".dotfiles/heimdal.lua").assert(CONFIG);
     assert!(!home.path().join(".dotfiles/heimdal.yaml.bak").exists());

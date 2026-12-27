@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -391,6 +391,7 @@ pub struct ConfigFile {
     pub path: PathBuf,
     /// Everything in the file, including keys heimdal doesn't know.
     raw: serde_yaml_ng::Value,
+    text: String,
 }
 
 impl ConfigFile {
@@ -402,6 +403,16 @@ impl ConfigFile {
     pub fn name(&self) -> String {
         let name = self.path.file_name().unwrap_or_default();
         name.to_string_lossy().into_owned()
+    }
+
+    /// Names a program mentions even if this run didn't use them. Empty for
+    /// YAML, where everything written is in the config.
+    pub fn mentioned(&self) -> HashSet<String> {
+        if self.is_lua() {
+            crate::lua_config::names_in(&self.text)
+        } else {
+            HashSet::new()
+        }
     }
 
     /// Keys heimdal doesn't recognize; see [`unknown_keys`].
@@ -437,6 +448,7 @@ pub fn load_config_file(path: &Path) -> anyhow::Result<(ConfigFile, HeimdalConfi
     let file = ConfigFile {
         path: path.to_owned(),
         raw,
+        text: content,
     };
     Ok((file, config))
 }
@@ -587,7 +599,7 @@ pub fn validate_config(config: &HeimdalConfig) -> Vec<String> {
     }
 
     // Check for circular extends — report each cycle only once
-    let mut reported_cycles: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut reported_cycles: HashSet<String> = HashSet::new();
     for name in config.profiles.keys() {
         let mut chain: Vec<&str> = vec![];
         let mut current = name.as_str();
