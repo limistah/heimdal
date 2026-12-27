@@ -206,3 +206,66 @@ profiles:
         ".vimrc must NOT be linked (os filter)"
     );
 }
+
+fn write_config(home: &assert_fs::TempDir, dotfiles: &str) {
+    home.child(".dotfiles/heimdal.yaml")
+        .write_str(&format!(
+            "heimdal: {{ version: \"1\" }}\nprofiles:\n  default:\n    dotfiles: {dotfiles}\n"
+        ))
+        .unwrap();
+}
+
+/// `~/.config` links into the repo and `.config/nvim` is mapped as well, so
+/// the destination *is* the source. Replacing it would delete the source.
+#[test]
+#[cfg(unix)]
+fn force_and_backup_keep_source_behind_linked_parent() {
+    for flag in ["--force", "--backup"] {
+        let home = common::setup_home("default");
+        write_config(&home, "[.config/nvim]");
+        let source = home.child(".dotfiles/.config/nvim/init.lua");
+        source.write_str("precious").unwrap();
+        std::os::unix::fs::symlink(
+            home.path().join(".dotfiles/.config"),
+            home.path().join(".config"),
+        )
+        .unwrap();
+        Command::cargo_bin("heimdal")
+            .unwrap()
+            .args(["apply", flag])
+            .env("HOME", home.path())
+            .assert()
+            .success();
+        source.assert("precious");
+    }
+}
+
+/// The destination is a *different* repo file, or a folder holding the repo.
+#[test]
+#[cfg(unix)]
+fn force_refuses_to_replace_the_dotfiles_repo() {
+    let home = common::setup_home("default");
+    write_config(&home, "[{ source: other, target: ~/.config/nvim }]");
+    home.child(".dotfiles/other").write_str("x").unwrap();
+    let kept = home.child(".dotfiles/.config/nvim/init.lua");
+    kept.write_str("precious").unwrap();
+    std::os::unix::fs::symlink(
+        home.path().join(".dotfiles/.config"),
+        home.path().join(".config"),
+    )
+    .unwrap();
+    let apply = || {
+        Command::cargo_bin("heimdal")
+            .unwrap()
+            .args(["apply", "--force"])
+            .env("HOME", home.path())
+            .assert()
+            .failure();
+    };
+    apply();
+    kept.assert("precious");
+
+    write_config(&home, "[{ source: other, target: ~/.dotfiles }]");
+    apply();
+    kept.assert("precious");
+}

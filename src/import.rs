@@ -277,6 +277,7 @@ pub fn generate_heimdal_yaml(result: &ImportResult, profile_name: &str) -> Resul
         hooks: crate::config::ProfileHooks::default(),
         defaults: None,
         parallel_jobs: 4,
+        prune: Default::default(),
     };
 
     Ok(serde_yaml_ng::to_string(&config)?)

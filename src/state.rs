@@ -110,6 +110,16 @@ impl State {
         entry.identifiers.extend(identifiers);
         entry.updated_at = Some(Utc::now());
     }
+
+    /// Drop one identifier from a manager's inventory, e.g. after it was
+    /// uninstalled. Does not save to disk.
+    pub fn forget_installed(&mut self, manager_field: &str, identifier: &str) {
+        if let Some(entry) = self.package_inventory.get_mut(manager_field) {
+            if entry.identifiers.remove(identifier) {
+                entry.updated_at = Some(Utc::now());
+            }
+        }
+    }
 }
 
 #[cfg(test)]

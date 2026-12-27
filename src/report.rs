@@ -39,6 +39,9 @@ pub struct InstallReport {
     pub installed: Vec<ReportEntry>,
     #[serde(default)]
     pub skipped: Vec<ReportEntry>,
+    /// Uninstalled because they were deleted from heimdal.yaml.
+    #[serde(default)]
+    pub removed: Vec<ReportEntry>,
     #[serde(default)]
     pub failed: Vec<FailedEntry>,
     /// Path of the plain-text log written for this run, if any.
@@ -62,6 +65,7 @@ impl InstallReport {
             run_at,
             installed: entries(&outcome.installed),
             skipped: entries(&outcome.skipped),
+            removed: entries(&outcome.removed),
             failed: outcome
                 .failed
                 .iter()
@@ -77,12 +81,16 @@ impl InstallReport {
 
     /// One-line summary, e.g. "3 installed, 12 already installed, 1 failed".
     pub fn summary(&self) -> String {
-        format!(
+        let mut out = format!(
             "{} installed, {} already installed, {} failed",
             self.installed.len(),
             self.skipped.len(),
             self.failed.len()
-        )
+        );
+        if !self.removed.is_empty() {
+            out.push_str(&format!(", {} removed", self.removed.len()));
+        }
+        out
     }
 }
 
@@ -114,6 +122,13 @@ pub fn render_log(report: &InstallReport, outcome: &InstallOutcome) -> String {
     out.push_str(&format!("\n== Installed ({}) ==\n", report.installed.len()));
     for e in &report.installed {
         out.push_str(&format!("[{}] {}\n", e.manager, e.package));
+    }
+
+    if !report.removed.is_empty() {
+        out.push_str(&format!("\n== Removed ({}) ==\n", report.removed.len()));
+        for e in &report.removed {
+            out.push_str(&format!("[{}] {}\n", e.manager, e.package));
+        }
     }
 
     out.push_str(&format!(
@@ -174,6 +189,7 @@ mod tests {
         InstallOutcome {
             installed: vec![("homebrew".into(), "ripgrep".into())],
             skipped: vec![("homebrew".into(), "git".into())],
+            removed: vec![],
             failed: vec![FailedPackage {
                 name: "curl".into(),
                 reason: "E: Unable to locate package curl".into(),

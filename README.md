@@ -137,6 +137,16 @@ packages:
       apk: docker
 ```
 
+### Removing Packages
+
+Delete a package from `heimdal.yaml` and the next `heimdal apply` or `heimdal sync` offers to uninstall it. Only packages heimdal has recorded are touched, and only when no profile lists them any more. Packages that something else depends on are kept.
+
+```yaml
+prune: ask    # ask (default) | auto (uninstall without asking) | off
+```
+
+Use `--prune` or `--no-prune` to override this for one run. Background auto-sync has no terminal to ask in, so it only removes packages with `prune: auto`.
+
 ### Search & Install
 ```bash
 # Search via the native OS package manager

@@ -45,7 +45,7 @@ fn remove(name: &str, force: bool) -> Result<()> {
 
 fn list() -> Result<()> {
     let state = State::load()?;
-    let names = list_secrets(&state.dotfiles_path);
+    let names = list_secrets(&state.dotfiles_path)?;
     if names.is_empty() {
         info("No secrets stored.");
     } else {

@@ -286,6 +286,23 @@ fn stow_walk_dir(
     Ok(results)
 }
 
+/// Why replacing `dest` would damage the dotfiles repo itself, if it would.
+/// `dest`'s own final symlink isn't followed: replacing a link is harmless.
+fn overlaps_dotfiles(dest: &Path, dotfiles_dir: &Path) -> Option<String> {
+    let repo = dotfiles_dir.canonicalize().ok()?;
+    let real_dest = dest.parent()?.canonicalize().ok()?.join(dest.file_name()?);
+    if real_dest.starts_with(&repo) {
+        Some(format!(
+            "really {} in your dotfiles repo, through a linked parent folder; not replacing it",
+            real_dest.display()
+        ))
+    } else if repo.starts_with(&real_dest) {
+        Some("contains your dotfiles repo; not replacing it".to_string())
+    } else {
+        None
+    }
+}
+
 pub fn link_one(src: &Path, dest: &Path, ctx: &ApplyContext) -> Result<LinkResult> {
     if !src.exists() {
         return Ok(LinkResult::Skipped {
@@ -307,6 +324,22 @@ pub fn link_one(src: &Path, dest: &Path, ctx: &ApplyContext) -> Result<LinkResul
 
     // Conflict: dest exists (as a real file/dir or wrong symlink)
     if dest.exists() || dest.is_symlink() {
+        // Same file by another route: a parent of dest is already a link into
+        // the dotfiles repo, or dest is a relative link (as GNU Stow makes).
+        if let (Ok(d), Ok(s)) = (dest.canonicalize(), src.canonicalize()) {
+            if d == s {
+                return Ok(LinkResult::AlreadyLinked {
+                    dest: dest.to_owned(),
+                });
+            }
+        }
+        // --force and --backup would destroy the user's source files here.
+        if let Some(reason) = overlaps_dotfiles(dest, &ctx.dotfiles_dir) {
+            return Ok(LinkResult::Conflict {
+                dest: dest.to_owned(),
+                reason,
+            });
+        }
         if ctx.force {
             if !ctx.dry_run {
                 if dest.is_dir() && !dest.is_symlink() {
@@ -549,7 +582,9 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let src = tmp.path().join("dotfile");
         std::fs::write(&src, "data").unwrap();
-        let dest = tmp.path().join("linked");
+        // Outside the dotfiles dir, which link_one refuses to modify.
+        let home = TempDir::new().unwrap();
+        let dest = home.path().join("linked");
         std::fs::write(&dest, "existing").unwrap();
         let r = link_one(&src, &dest, &ctx(&tmp, false, true, false)).unwrap();
         assert!(matches!(r, LinkResult::Created { .. }));
@@ -562,7 +597,9 @@ mod tests {
         std::fs::create_dir_all(tmp.path().join(".heimdal").join("backups")).unwrap();
         let src = tmp.path().join("dotfile");
         std::fs::write(&src, "data").unwrap();
-        let dest = tmp.path().join("linked");
+        // Outside the dotfiles dir, which link_one refuses to modify.
+        let home = TempDir::new().unwrap();
+        let dest = home.path().join("linked");
         std::fs::write(&dest, "original").unwrap();
         let r = link_one(&src, &dest, &ctx(&tmp, false, false, true)).unwrap();
         assert!(matches!(r, LinkResult::Backed { .. }));

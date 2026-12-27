@@ -7,11 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `heimdal apply` and `heimdal sync` now check for packages that were deleted
+  from `heimdal.yaml` and uninstall them. Only packages heimdal itself has
+  recorded are considered, and only once no profile declares them. By default
+  it lists them and asks; set `prune: auto` in `heimdal.yaml` (or pass
+  `--prune`) to skip the question, or `prune: off` (`--no-prune`) to disable
+  the check. Packages that something else still depends on are kept.
+  `heimdal status --packages` lists what is waiting to be removed.
+
 ### Fixed
 
 - `heimdal sync` (and therefore auto-sync) always failed with "Heimdal is
   already running": it took the process lock, then ran `apply`, which tried to
   take it again. It also no longer overwrites the state `apply` just saved.
+- `heimdal apply --force` and `--backup` could delete or move the source files
+  inside the dotfiles repo when a parent folder of the target was already a
+  link into it (e.g. `~/.config` linked, `.config/nvim` mapped), leaving a link
+  pointing at itself. Such targets now count as already linked, and heimdal
+  refuses to replace anything inside, or containing, the dotfiles repo.
+- `heimdal key gen`, `key set` and `key import` silently replaced an existing
+  bifrost key, making history encrypted with it unreadable. They now refuse
+  unless given `--force`, and the replaced key is kept in the OS keychain as
+  `bifrost-previous`.
+- `heimdal history rekey` permanently dropped entries it couldn't decrypt, and
+  could stop halfway with the new key already active. Such entries are now
+  kept unchanged, and every file is processed.
+- The list of secret names is no longer overwritten when it can't be decrypted.
 
 ## [3.4.0] - 2026-11-01
 
