@@ -100,3 +100,70 @@ fn commands_never_rewrite_a_lua_config() {
     home.child(".dotfiles/heimdal.lua").assert(CONFIG);
     assert!(!home.path().join(".dotfiles/heimdal.yaml.bak").exists());
 }
+
+const HOOKS: &str = r#"
+local function sync_plugins(run)
+  if run.changed(".config/nvim") then
+    run.sh("echo synced >> ~/log")
+  end
+end
+return {
+  heimdal = { version = "1" },
+  profiles = { default = {
+    dotfiles = { ".vimrc" },
+    hooks = { post_apply = {
+      sync_plugins,
+      function(run)
+        assert(run.sh("echo one; echo err >&2; echo two") == "one\ntwo")
+      end,
+    } },
+  } },
+}
+"#;
+
+#[test]
+fn hook_functions_run_only_when_something_changed() {
+    let home = setup(HOOKS);
+    let nvim = home.child(".dotfiles/.config/nvim/init.lua");
+    nvim.write_str("1").unwrap();
+    let log = home.child("log");
+
+    heimdal(&home, &["apply", "--dry-run"])
+        .success()
+        .stdout(contains("would run the function at heimdal.lua:2"));
+    log.assert(predicate::path::missing());
+
+    heimdal(&home, &["apply"])
+        .success()
+        .stdout(contains("✓ echo synced"));
+    heimdal(&home, &["apply"])
+        .success()
+        .stdout(contains("echo synced").not());
+    log.assert("synced\n");
+
+    nvim.write_str("2").unwrap();
+    heimdal(&home, &["apply"]).success();
+    log.assert("synced\nsynced\n");
+}
+
+#[test]
+fn a_failed_hook_function_is_retried() {
+    let home = setup(&HOOKS.replace("echo synced", "test -e ~/ok && echo synced"));
+    let apply = || heimdal(&home, &["apply"]);
+    apply().failure().stderr(
+        contains("post_apply hook at heimdal.lua:2 failed").and(contains("failed (exit 1)")),
+    );
+    home.child("ok").write_str("").unwrap();
+    apply().success();
+    home.child("log").assert("synced\n");
+}
+
+#[test]
+fn functions_are_only_for_hooks() {
+    let home = setup(
+        "return { heimdal = { version = '1' }, profiles = { default = { ignore = { print } } } }",
+    );
+    heimdal(&home, &["validate"])
+        .failure()
+        .stderr(contains("profiles.default.ignore[1] is a function"));
+}

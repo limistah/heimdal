@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so a condition that is false on one machine doesn't uninstall anything.
   Commands that edit the config, such as `packages add`, say what to change
   instead of changing a Lua file.
+- Hooks in `heimdal.lua` can be functions. They get a `run` table:
+  `run.sh(command)` runs a command, returns its output, and fails the hook if
+  the command fails; `run.changed(path)` tells whether a file or folder differs
+  from when the hooks last succeeded.
 
 ## [3.5.0] - 2026-12-27
 

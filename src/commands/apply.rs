@@ -3,7 +3,7 @@ use colored::Colorize;
 
 use crate::cli::ApplyArgs;
 use crate::config::{CommandContext, PruneMode};
-use crate::hooks::run_hooks;
+use crate::hooks::{run_hooks, HookContext};
 use crate::packages::install_for_profile;
 use crate::progress::{package_problems, tilde, ApplyProgress, Problem};
 use crate::symlink::{
@@ -73,7 +73,17 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
     // ── Pre-apply hooks ──────────────────────────────────────────────────────
     if !args.packages_only {
         let stage = progress.stage("Pre-apply hooks");
-        run_hooks(&ctx.profile.hooks.pre_apply, args.dry_run, &stage)?;
+        run_hooks(
+            &ctx.profile.hooks.pre_apply,
+            args.dry_run,
+            &stage,
+            HookContext {
+                phase: "pre_apply",
+                dotfiles_dir: &apply_ctx.dotfiles_dir,
+                file: &ctx.file,
+                fingerprints: &mut ctx.state.hook_fingerprints,
+            },
+        )?;
     }
 
     // ── Packages ─────────────────────────────────────────────────────────────
@@ -236,7 +246,17 @@ pub(crate) fn run_locked(args: ApplyArgs) -> Result<()> {
             // They may rely on a dotfile that isn't there.
             stage.note("not run, because some dotfiles couldn't be linked");
         } else {
-            run_hooks(hooks, args.dry_run, &stage)?;
+            run_hooks(
+                hooks,
+                args.dry_run,
+                &stage,
+                HookContext {
+                    phase: "post_apply",
+                    dotfiles_dir: &apply_ctx.dotfiles_dir,
+                    file: &ctx.file,
+                    fingerprints: &mut ctx.state.hook_fingerprints,
+                },
+            )?;
         }
     }
 
