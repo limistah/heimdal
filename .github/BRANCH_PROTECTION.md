@@ -21,7 +21,7 @@ What this doesn't cover: GitHub lets anyone with write access to the repository 
 
 ## Setting it up
 
-The rules for `release` and the tags are in [`rulesets`](rulesets). With an admin's `gh`:
+Done on 2026-12-28, and kept here to check or restore it. The rules for `release` and the tags are in [`rulesets`](rulesets). With an admin's `gh`:
 
 ```bash
 repo=repos/limistah/heimdal
@@ -41,5 +41,6 @@ gh api $repo/environments/release/deployment-branch-policies -f name=release -f 
 
 - **crates.io:** in the crate's [settings](https://crates.io/crates/heimdal/settings), add a trusted publisher for GitHub: owner `limistah`, repository `heimdal`, workflow `release.yml`, environment `release`.
 - **Homebrew:** `HOMEBREW_TAP_TOKEN` is a secret of the `release` environment, not of the repository. Use a fine-grained token that can only write the contents of `limistah/homebrew-tap`.
+- **No repository secrets for publishing.** Any workflow on any branch or tag can read those, so a token kept there undoes all of this.
 
 A branch named `release` can't exist next to branches named `release/…`, so use another prefix for those.
