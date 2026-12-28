@@ -124,6 +124,13 @@ profiles:
     # - If ~/.config exists, recurses and symlinks subdirectories individually
     # - This preserves untracked entries in ~/.config (VSCode, Raycast, etc.)
     dotfiles: []
+    # Templates with variable substitution (optional)
+    templates:
+      - src: templates/gitconfig.j2
+        dest: ~/.gitconfig.local
+        vars:
+          email: "user@example.com"
+          name: "Your Name"
     hooks:
       post_apply:
         - command: "echo 'Heimdal setup complete!'"
@@ -196,9 +203,8 @@ profiles:
     # Tree-folding preserves untracked ~/.config entries
     dotfiles: []
     packages:
-      homebrew:
-        - spotify
       homebrew_casks:
+        - spotify
         - discord
         - steam
 
@@ -235,16 +241,3 @@ profiles:
       post_apply:
         - command: "sudo systemctl enable ssh"
           description: "Enable SSH service"
-
-# Templates with variable substitution (optional)
-templates:
-  - src: templates/gitconfig.j2
-    dest: ~/.gitconfig.local
-    vars:
-      email: "user@example.com"
-      name: "Your Name"
-  - src: gitconfig.template
-    dest: ~/.gitconfig
-    vars:
-      email: "you@example.com"
-      name: "Your Name"

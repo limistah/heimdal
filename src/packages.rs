@@ -89,10 +89,12 @@ pub struct InstallResult {
     /// Human-readable name used in progress display (e.g. "Xcode" instead of "409183694" for mas).
     pub display_name: String,
     pub success: bool,
-    #[allow(dead_code)]
-    pub already_installed: bool,
+    /// Set when the package was there already, but not under the name or kind
+    /// it is declared as: "go" for `golang`, "a cask" for a cask declared under
+    /// `homebrew`. The list of installed packages doesn't tell.
+    pub already_installed_as: Option<String>,
     pub message: Option<String>,
-    /// Full captured stdout + stderr (empty on success / dry-run).
+    /// Full captured stdout + stderr (empty in a dry run).
     pub output: String,
 }
 
@@ -361,7 +363,7 @@ pub(crate) fn install_one(item: &WorkItem) -> InstallResult {
         manager_field: item.manager_field.clone(),
         display_name: item.display_name.clone(),
         success,
-        already_installed: false,
+        already_installed_as: None,
         message,
         output,
     };
@@ -409,7 +411,21 @@ pub(crate) fn install_one(item: &WorkItem) -> InstallResult {
             let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
             let output = combine_output(&stdout, &stderr);
             if out.status.success() {
-                return base(true, None, output);
+                let declared = listed_name(&item.manager_field, &item.pkg);
+                let already_installed_as = found_installed(&output).and_then(|(field, name)| {
+                    if name != declared {
+                        Some(name.to_string())
+                    } else if field != item.manager_field {
+                        Some("a cask".to_string())
+                    } else {
+                        // It came with another package just now.
+                        None
+                    }
+                });
+                return InstallResult {
+                    already_installed_as,
+                    ..base(true, None, output)
+                };
             }
             // Prefer stderr; fall back to stdout (some tools write errors there).
             // Normalize empty strings to None so unwrap_or("unknown error") fires.
@@ -507,23 +523,72 @@ pub(crate) fn get_manager_packages(
     }
 }
 
-/// Run `work` items in parallel across `num_threads` workers.
-/// Results are reported to `bar` as they arrive.
-/// Returns `(failures, successes)`. Each failure carries its manager and
-/// the full command output. `successes` is a list of
-/// `(manager_field, pkg)` pairs for every install that succeeded — including
-/// dry-run "installs", which callers should filter out before recording
-/// anything as actually installed.
+/// The package a `brew install` found already there, as `(field, name)`.
+fn found_installed(output: &str) -> Option<(&'static str, &str)> {
+    output.lines().find_map(|line| {
+        let line = line.strip_prefix("Warning: ")?;
+        if let Some(cask) = line.strip_prefix("Not upgrading ") {
+            let (name, _) = cask.split_once(", the latest version is already installed")?;
+            return Some(("homebrew_casks", name));
+        }
+        let (formula, _) = line.split_once(" is already installed and up-to-date")?;
+        let (name, _version) = formula.split_once(' ')?;
+        Some(("homebrew", listed_name("homebrew", name)))
+    })
+}
+
+/// Whether a `brew install` failed because of another `brew` running at the same
+/// time: both needed the same package, and Homebrew locks a package it works on
+/// but not the shared temporary folder it unpacks downloads in.
+fn is_clash(message: &str) -> bool {
+    message.contains("process has already locked") || message.contains("/var/homebrew/tmp/")
+}
+
+/// Installs that haven't started. Homebrew formulae often need the same
+/// dependencies, which makes `brew` processes clash, so only one formula is
+/// handed out at a time. Everything else can run next to it.
+struct Queue {
+    waiting: VecDeque<WorkItem>,
+    brewing: bool,
+}
+
+impl Queue {
+    fn is_formula(item: &WorkItem) -> bool {
+        item.manager_field == "homebrew"
+    }
+
+    /// The next install that can start now. `None` ends a worker: any formulae
+    /// left are for the one that is brewing.
+    fn next(&mut self) -> Option<WorkItem> {
+        let can_start = |item: &WorkItem| !(self.brewing && Self::is_formula(item));
+        let item = self
+            .waiting
+            .remove(self.waiting.iter().position(can_start)?)?;
+        self.brewing |= Self::is_formula(&item);
+        Some(item)
+    }
+
+    fn done(&mut self, item: &WorkItem) {
+        self.brewing &= !Self::is_formula(item);
+    }
+}
+
+/// Run `work` in parallel across `num_threads` workers, reporting to `bar`.
+/// In a dry run every item counts as installed, purely for the display.
 pub(crate) fn run_parallel(
     work: Vec<WorkItem>,
     bar: Arc<crate::progress::PackageBar>,
     num_threads: usize,
-) -> (Vec<crate::progress::FailedPackage>, Vec<(String, String)>) {
+) -> InstallOutcome {
+    let mut outcome = InstallOutcome::default();
     if work.is_empty() {
-        return (vec![], vec![]);
+        return outcome;
     }
-    let queue = Arc::new(Mutex::new(VecDeque::from(work)));
-    let (tx, rx) = mpsc::channel::<InstallResult>();
+    let queue = Arc::new(Mutex::new(Queue {
+        waiting: work.into(),
+        brewing: false,
+    }));
+    let (tx, rx) = mpsc::channel::<(WorkItem, InstallResult)>();
 
     let n_threads = num_threads.clamp(1, 16);
     let handles: Vec<_> = (0..n_threads)
@@ -532,13 +597,14 @@ pub(crate) fn run_parallel(
             let tx = tx.clone();
             let bar = Arc::clone(&bar);
             std::thread::spawn(move || loop {
-                let item = { queue.lock().unwrap().pop_front() };
+                let item = { queue.lock().unwrap().next() };
                 match item {
                     None => break,
                     Some(item) => {
                         bar.record_start(&item.display_name);
                         let result = install_one(&item);
-                        let _ = tx.send(result);
+                        queue.lock().unwrap().done(&item);
+                        let _ = tx.send((item, result));
                     }
                 }
             })
@@ -547,32 +613,75 @@ pub(crate) fn run_parallel(
 
     drop(tx); // close sender so rx terminates when all workers finish
 
-    let mut successes: Vec<(String, String)> = Vec::new();
-    let mut failures: Vec<crate::progress::FailedPackage> = Vec::new();
-    for result in rx {
-        if result.success {
-            bar.record_success(&result.display_name);
-            successes.push((result.manager_field.clone(), result.package.clone()));
-        } else {
-            let reason = result
-                .message
-                .clone()
-                .unwrap_or_else(|| "unknown error".to_string());
+    let mut settle = |result: InstallResult| {
+        let id = (result.manager_field.clone(), result.package);
+        if !result.success {
             bar.record_failure(&result.display_name);
-            failures.push(crate::progress::FailedPackage {
+            outcome.failed.push(crate::progress::FailedPackage {
                 name: result.display_name,
-                reason,
+                reason: result
+                    .message
+                    .unwrap_or_else(|| "unknown error".to_string()),
                 manager: result.manager_field,
                 output: result.output,
             });
+        } else if let Some(name) = &result.already_installed_as {
+            bar.record_unchanged(&result.display_name, name);
+            outcome.skipped.push(id);
+        } else {
+            bar.record_success(&result.display_name);
+            outcome.installed.push(id);
+        }
+    };
+
+    // An app can need a formula too, and there may be a `brew` that isn't ours.
+    // What clashed is tried again when all else is done.
+    let mut clashed = Vec::new();
+    for (item, result) in rx {
+        if result.message.as_deref().is_some_and(is_clash) {
+            clashed.push(item);
+        } else {
+            settle(result);
         }
     }
-
     for h in handles {
         let _ = h.join();
     }
+    for item in &clashed {
+        settle(install_one(item));
+    }
 
-    (failures, successes)
+    outcome
+}
+
+/// Run `work` and add what happened to `outcome`. Unless it's a dry run, `state`
+/// remembers everything that is installed now.
+pub(crate) fn run_and_record(
+    work: Vec<WorkItem>,
+    dry_run: bool,
+    stage: &crate::progress::StageBar,
+    parallel_jobs: usize,
+    state: &mut crate::state::State,
+    outcome: &mut InstallOutcome,
+) {
+    let bar = Arc::new(stage.package_bar(work.len()));
+    let ran = run_parallel(work, bar, parallel_jobs);
+    if dry_run {
+        return;
+    }
+    for (manager_field, pkg) in ran.installed.iter().chain(&ran.skipped) {
+        state.record_installed(manager_field, [pkg.clone()]);
+    }
+    outcome.extend(ran);
+}
+
+/// The name a manager's own list shows for `pkg`. Homebrew lists
+/// `owner/tap/name` as `name`; its `brew bundle` compares the same way.
+pub(crate) fn listed_name<'a>(manager_field: &str, pkg: &'a str) -> &'a str {
+    match manager_field {
+        "homebrew" | "homebrew_casks" => pkg.rsplit('/').next().unwrap_or(pkg),
+        _ => pkg,
+    }
 }
 
 /// Every OS package manager heimdal supports, available here or not.
@@ -689,7 +798,7 @@ pub(crate) fn maybe_skip_installed(
     }
     let already_installed = installed_sets
         .get(field)
-        .map(|set| set.contains(pkg))
+        .map(|set| set.contains(listed_name(field, pkg)))
         .unwrap_or(false);
     if !already_installed {
         return false;
@@ -708,7 +817,7 @@ pub(crate) fn maybe_skip_installed(
 
 /// Whether a missing `manager` is a problem on this machine. A config shared by
 /// several machines normally lists packages for other systems as well.
-fn is_expected_here(manager: &str, managers: &[Box<dyn PackageManager>]) -> bool {
+pub(crate) fn is_expected_here(manager: &str, managers: &[Box<dyn PackageManager>]) -> bool {
     const LINUX: [&str; 4] = ["apt", "dnf", "pacman", "apk"];
     if cfg!(target_os = "macos") {
         return !LINUX.contains(&manager);
@@ -925,19 +1034,7 @@ pub fn install_for_profile(
         return Ok(outcome);
     }
 
-    let bar = Arc::new(stage.package_bar(work.len()));
-    let (failures, successes) = run_parallel(work, bar, parallel_jobs);
-    outcome.failed.extend(failures);
-
-    // Dry runs report every item as a "success" purely for progress display;
-    // nothing was actually installed, so nothing should be recorded.
-    if !dry_run {
-        for (manager_field, pkg) in &successes {
-            state.record_installed(manager_field, [pkg.clone()]);
-        }
-        outcome.installed = successes;
-    }
-
+    run_and_record(work, dry_run, stage, parallel_jobs, state, &mut outcome);
     Ok(outcome)
 }
 

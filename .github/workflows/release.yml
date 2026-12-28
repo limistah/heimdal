@@ -1,9 +1,13 @@
 name: Release
 
+# Merging a pull request into `release` publishes the version in Cargo.toml.
+# Only master can be merged there. Tags don't start anything: this workflow
+# creates them. See .github/RELEASE_STRATEGY.md.
 on:
+  pull_request:
+    branches: [release]
   push:
-    tags:
-      - 'v*'
+    branches: [release]
 
 env:
   CARGO_TERM_COLOR: always
@@ -12,30 +16,63 @@ env:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+
+# No build caches here, so nothing another workflow stored ends up in a release.
 jobs:
-  version:
-    name: Check tag matches Cargo.toml
+  # `release` only accepts pull requests that pass this.
+  check:
+    name: Check the release
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      notes: ${{ steps.version.outputs.notes }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Compare versions
+      - name: Accept only this repository's master
+        if: github.event_name == 'pull_request' && (github.head_ref != 'master' || github.event.pull_request.head.repo.full_name != github.repository)
         run: |
-          crate=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          if [ "v$crate" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME doesn't match Cargo.toml version $crate"
+          echo "::error::Only master can be merged into release."
+          exit 1
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Find the version and its release notes
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          released=$(git ls-remote --tags origin "refs/tags/v$version")
+          if [ -n "$released" ]; then
+            echo "::error::v$version is already released. Set a new version in Cargo.toml."
             exit 1
           fi
+          notes=$(awk -v start="## [$version]" '
+            index($0, start) == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found' CHANGELOG.md)
+          if [ -z "$notes" ]; then
+            echo "::error::CHANGELOG.md has no section for $version."
+            exit 1
+          fi
+          {
+            echo "tag=v$version"
+            echo "notes<<END_OF_NOTES"
+            echo "$notes"
+            echo "END_OF_NOTES"
+          } >> "$GITHUB_OUTPUT"
+          echo "::notice::This releases v$version. It can't be undone on crates.io."
+          printf '# v%s\n%s\n' "$version" "$notes" >> "$GITHUB_STEP_SUMMARY"
 
   test:
     name: Test before release
-    needs: version
+    needs: check
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Clippy
         run: cargo clippy --all-targets --all-features -- -D warnings
       - name: Test
@@ -69,10 +106,6 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: ${{ matrix.target }}
-
       - name: Install musl tools (Linux)
         if: contains(matrix.target, 'linux-musl')
         run: |
@@ -99,7 +132,7 @@ jobs:
 
   release:
     name: Create GitHub Release
-    needs: build
+    needs: [check, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -127,71 +160,74 @@ jobs:
             done
           done
 
+      # Not left to the next step: GitHub's release API can't tag a commit whose
+      # workflows differ from the ones on dev.
+      - name: Create the tag
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+        run: git push origin "HEAD:refs/tags/$TAG"
+
       - name: Create Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
+          tag_name: ${{ needs.check.outputs.tag }}
           files: |
             artifacts/**/*.tar.gz
             checksums.txt
+          # Adds the list of merged pull requests after the body.
+          generate_release_notes: true
           body: |
-            ## Installation
+            ${{ needs.check.outputs.notes }}
 
-            ### Homebrew (macOS/Linux)
-            ```bash
-            brew tap limistah/tap
-            brew install limistah/tap/heimdal
-            ```
+            ## Install or upgrade
 
-            ### Direct download
-            ```bash
-            curl -fsSL https://raw.githubusercontent.com/limistah/heimdal/master/install.sh | bash
-            ```
-
-            ### Cargo
-            ```bash
-            cargo install heimdal
-            ```
+            - **Homebrew (macOS):** `brew install limistah/tap/heimdal`, or `brew upgrade heimdal`
+            - **macOS and Linux:** `curl -fsSL https://raw.githubusercontent.com/limistah/heimdal/master/install.sh | bash`
+            - **Debian/Ubuntu, Fedora/RHEL, Alpine:** the `.deb`, `.rpm` or `.apk` below
+            - **Cargo:** `cargo install heimdal`
 
   # Called from here because a release created with GITHUB_TOKEN doesn't
   # trigger other workflows' `release` events.
   packages:
     name: Linux packages
-    needs: release
+    needs: [check, release]
     permissions:
       contents: write
     uses: ./.github/workflows/packages.yml
     with:
-      version: ${{ github.ref_name }}
+      version: ${{ needs.check.outputs.tag }}
       upload: true
 
+  # crates.io only accepts this workflow in this environment, and only the
+  # `release` branch may use the environment. So there is no token to steal.
   publish-crates:
     name: Publish to crates.io
     needs: release
     runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ github.ref }}
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
       - name: Publish
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish --no-verify
 
   update-homebrew:
     name: Update Homebrew Formula
-    needs: release
+    needs: [check, release]
     runs-on: ubuntu-latest
+    environment: release
     steps:
-      - name: Get release version
-        id: version
-        run: echo "VERSION=${GITHUB_REF_NAME}" >> $GITHUB_OUTPUT
-
       - name: Update Formula
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          VERSION: ${{ steps.version.outputs.VERSION }}
+          VERSION: ${{ needs.check.outputs.tag }}
         run: |
           git clone https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/limistah/homebrew-tap.git
           cd homebrew-tap

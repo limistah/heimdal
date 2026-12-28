@@ -507,3 +507,31 @@ fn test_validate_bad_yaml_exits_nonzero() {
         .assert()
         .failure();
 }
+
+#[test]
+fn every_example_is_valid() {
+    let home = common::setup_home("default");
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(examples).unwrap() {
+        let path = entry.unwrap().path();
+        if !["yaml", "lua"]
+            .iter()
+            .any(|e| path.extension() == Some(e.as_ref()))
+        {
+            continue;
+        }
+        let out = Command::cargo_bin("heimdal")
+            .unwrap()
+            .arg("validate")
+            .arg("--config")
+            .arg(&path)
+            .env("HOME", home.path())
+            .output()
+            .unwrap();
+        let text = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        assert!(out.status.success(), "{}:\n{text}", path.display());
+        checked += 1;
+    }
+    assert!(checked >= 4, "only {checked} examples found");
+}
