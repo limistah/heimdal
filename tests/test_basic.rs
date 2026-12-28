@@ -1,13 +1,17 @@
 use assert_cmd::Command;
 use predicates::str::contains;
 
+mod common;
+
 #[test]
 fn binary_exists() {
+    common::isolate();
     Command::cargo_bin("heimdal").unwrap();
 }
 
 #[test]
 fn prints_version() {
+    common::isolate();
     Command::cargo_bin("heimdal")
         .unwrap()
         .arg("--version")
@@ -18,6 +22,7 @@ fn prints_version() {
 
 #[test]
 fn prints_help() {
+    common::isolate();
     Command::cargo_bin("heimdal")
         .unwrap()
         .arg("--help")
@@ -31,6 +36,7 @@ fn prints_help() {
 
 #[test]
 fn all_subcommands_have_help() {
+    common::isolate();
     for cmd in &[
         "init",
         "apply",
@@ -59,6 +65,7 @@ fn all_subcommands_have_help() {
 
 #[test]
 fn unknown_command_fails_gracefully() {
+    common::isolate();
     Command::cargo_bin("heimdal")
         .unwrap()
         .arg("boguscommand")

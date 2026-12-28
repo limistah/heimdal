@@ -5,7 +5,6 @@ use crate::defaults::domains::{list_filtered_domains, should_include_domain};
 use crate::defaults::paths::get_defaults_dir;
 use crate::utils::{info, step, verbose};
 use anyhow::Result;
-use defaults_rs::{Domain, Preferences};
 use std::path::{Path, PathBuf};
 
 /// Result of exporting a single domain.
@@ -34,18 +33,7 @@ fn export_domain(domain: &str, defaults_dir: &Path, dry_run: bool) -> ExportResu
             error: None,
         };
     }
-    let path_str = match path.to_str() {
-        Some(s) => s,
-        None => {
-            return ExportResult {
-                domain: domain.to_string(),
-                path,
-                success: false,
-                error: Some("export path contains non-UTF-8 characters".to_string()),
-            }
-        }
-    };
-    match Preferences::export(Domain::User(domain.to_string()), path_str) {
+    match crate::defaults::system::export(domain, &path) {
         Ok(()) => ExportResult {
             domain: domain.to_string(),
             path,

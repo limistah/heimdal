@@ -1,280 +1,94 @@
-# Heimdal Release Strategy
-
-## Overview
-
-This document outlines the complete release management strategy for Heimdal, including versioning, distribution channels, and automation.
-
-## Distribution Channels
-
-### 1. GitHub Releases (Primary)
-- **Platform**: All (Linux, macOS, Windows)
-- **Format**: Pre-compiled binaries
-- **Automation**: GitHub Actions
-- **Artifacts**:
-  - `heimdal-linux-amd64.tar.gz` (Linux x86_64 GNU)
-  - `heimdal-linux-amd64-musl.tar.gz` (Linux x86_64 MUSL)
-  - `heimdal-darwin-amd64.tar.gz` (macOS Intel)
-  - `heimdal-darwin-arm64.tar.gz` (macOS Apple Silicon)
-
-### 2. Crates.io
-- **Platform**: All (source)
-- **Installation**: `cargo install heimdal`
-- **Automation**: GitHub Actions on tag push
-- **Requirements**: `CARGO_TOKEN` secret in GitHub
-
-### 3. Homebrew (macOS/Linux)
-- **Platform**: macOS, Linux
-- **Installation**: `brew install limistah/tap/heimdal`
-- **Repository**: `https://github.com/limistah/homebrew-tap`
-- **Update**: Manual (update formula after release)
-
-### 4. AUR (Arch Linux)
-- **Platform**: Arch Linux, Manjaro
-- **Installation**: `yay -S heimdal` or `paru -S heimdal`
-- **Repository**: `https://aur.archlinux.org/heimdal.git`
-- **Update**: Manual (update PKGBUILD after release)
-
-### 5. Direct Download (install.sh)
-- **Platform**: All
-- **Installation**: `curl -fsSL https://raw.githubusercontent.com/limistah/heimdal/main/install.sh | bash`
-- **Method**: Clones repo and builds from source
-- **Requirements**: Rust toolchain
-
-## Release Workflow
-
-### Automated (via GitHub Actions)
+# Releasing heimdal
 
 ```
-Push Tag (v1.0.0)
-    ↓
-CI Tests Run
-    ↓
-Build Binaries (4 platforms)
-    ↓
-Create GitHub Release
-    ↓
-Upload Binaries
-    ↓
-Publish to Crates.io
+pull requests → dev → master → PR "Release vX.Y.Z" → release → published
 ```
 
-### Manual Steps
+- `dev`: where work lands.
+- `master`: tested and ready to be released.
+- `release`: what is published. It only accepts pull requests from `master`, and **merging one is the release**.
 
-1. **Homebrew Tap Update**
-   - Calculate SHA256 of release tarball
-   - Update `Formula/heimdal.rb`
-   - Push to homebrew-tap repo
+Nobody pushes tags. The release workflow creates the tag, and a tag pushed by hand starts nothing. [Branch rules](BRANCH_PROTECTION.md) has the settings behind this.
 
-2. **AUR Package Update**
-   - Update `PKGBUILD` version and sha256
-   - Generate new `.SRCINFO`
-   - Push to AUR
+## Version numbers
 
-3. **Announcement**
-   - GitHub Discussions
-   - Social media (optional)
-   - Reddit, Hacker News (optional)
+Semantic Versioning, starting from the last **published** version:
 
-## Version Numbers
+- **Patch** (3.5.0 → 3.5.1): only bug fixes
+- **Minor** (3.5.0 → 3.6.0): new features
+- **Major** (3.5.0 → 4.0.0): existing setups need changes to keep working
 
-### Format: MAJOR.MINOR.PATCH
+## Steps
 
-- **MAJOR**: Breaking changes (e.g., CLI command changes, config format changes)
-- **MINOR**: New features (backward compatible)
-- **PATCH**: Bug fixes (backward compatible)
+### 1. Get everything into `dev`
 
-### Examples:
-- `1.0.0` → `1.0.1`: Bug fix
-- `1.0.0` → `1.1.0`: New package manager support
-- `1.0.0` → `2.0.0`: Config format change
-
-## Release Cadence
-
-### Recommended Schedule:
-- **Patch releases**: As needed (critical bugs)
-- **Minor releases**: Every 1-2 months
-- **Major releases**: Every 6-12 months
-
-## Pre-Release Process
-
-1. **Code Freeze**
-   - Stop accepting new features
-   - Focus on bug fixes and documentation
-
-2. **Testing Phase**
-   - Test on all supported platforms
-   - Run full integration tests
-   - Test installation methods
-
-3. **Documentation Review**
-   - Update README
-   - Update CHANGELOG
-   - Check example configurations
-
-4. **Version Bump**
-   - Update `Cargo.toml`
-   - Update `CHANGELOG.md`
-   - Create release branch
-
-## Post-Release Process
-
-1. **Monitoring** (First 48 hours)
-   - Watch for critical bugs
-   - Monitor GitHub issues
-   - Check installation reports
-
-2. **Distribution Updates** (Within 1 week)
-   - Update Homebrew formula
-   - Update AUR package
-   - Verify all download links work
-
-3. **Announcement** (Within 24 hours)
-   - Post to GitHub Discussions
-   - Optional: Social media, forums
-
-4. **Feedback Collection**
-   - Monitor user feedback
-   - Track feature requests
-   - Plan next release
-
-## Hotfix Process
-
-For critical production bugs:
+Merging a PR only puts it in `dev` if its base **is** `dev`. A stacked PR merged into another feature branch goes no further. To check that nothing is missing:
 
 ```bash
-# Create hotfix branch from tag
-git checkout -b hotfix/v1.0.1 v1.0.0
-
-# Fix bug, update version, update CHANGELOG
-# ...
-
-# Merge and tag
-git checkout main
-git merge hotfix/v1.0.1
-git tag v1.0.1
-git push origin main v1.0.1
+gh pr list --state merged --limit 30 --json number,title,baseRefName \
+  --jq '.[] | select(.baseRefName != "dev" and .baseRefName != "master")'
 ```
 
-## Beta/RC Releases
+For anything listed, make sure its code is in `dev`.
 
-For major changes, consider release candidates:
+### 2. Prepare the release on `dev`
 
-```bash
-# Tag as release candidate
-git tag v2.0.0-rc.1
+In one PR into `dev`:
 
-# Users can test with:
-cargo install heimdal --version 2.0.0-rc.1
+- Set `version` in `Cargo.toml`, then run `cargo check` to update `Cargo.lock`.
+- In `CHANGELOG.md`, rename `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD` and add an empty `[Unreleased]` above it. This section becomes the release notes, so start with what users must know before upgrading.
 
-# After testing, release final:
-git tag v2.0.0
-```
+### 3. Merge `dev` into `master`
 
-## GitHub Secrets Setup
+Open a PR from `dev` to `master`. Wait for CI, then use a **merge commit**. Squashing makes the two branches drift apart. This publishes nothing yet.
 
-Required secrets in GitHub repository settings:
+CI can show a macOS job as failed when it was only cancelled after waiting for a runner. Re-run it.
 
-1. **CARGO_TOKEN**
-   - Get from: https://crates.io/settings/tokens
-   - Name: "GitHub Actions - heimdal"
-   - Scope: "publish-update"
-   - Add to: Settings → Secrets → Actions
+If packaging changed, run the "Build Packages" workflow by hand with the last released version; it builds the `.deb`, `.rpm` and `.apk` without publishing.
 
-2. **GITHUB_TOKEN**
-   - Automatically provided
-   - No setup needed
+### 4. Release
 
-## Troubleshooting Releases
+Open a PR from `master` to `release` titled "Release vX.Y.Z". The check named "Check the release" shows the version and its release notes. It fails if the PR isn't from `master`, the version is already out, or `CHANGELOG.md` has no section for it.
 
-### Build Fails on Specific Platform
-- Check GitHub Actions logs
-- Test locally with same target
-- May need platform-specific fixes
+Merging the PR publishes the version. **This can't be undone:** a version on crates.io can be yanked but never replaced.
 
-### Crates.io Publish Fails
-- Verify CARGO_TOKEN is valid
-- Check crate name isn't taken
-- Ensure all metadata is correct in Cargo.toml
+### 5. Check and announce
 
-### Homebrew Formula Fails
-- Test locally: `brew install --build-from-source Formula/heimdal.rb`
-- Common issues: wrong SHA256, missing dependencies
-- Check formula syntax
+- The [Release workflow](https://github.com/limistah/heimdal/actions/workflows/release.yml) is green.
+- `brew update && brew upgrade heimdal && heimdal --version`
+- Publish the wiki changes for this version. The wiki has no pull requests and goes live on push, so they wait on a branch until now.
+- Optionally, post in GitHub Discussions.
 
-### Download Links Broken
-- Verify GitHub release created successfully
-- Check binary names match expectations
-- Test download manually
+## What merging into `release` does
 
-## Metrics to Track
+`.github/workflows/release.yml` runs these in order, and stops if one fails:
 
-1. **Downloads**
-   - GitHub release downloads
-   - Crates.io downloads
-   - Homebrew installs (via analytics)
+1. Checks the version and takes its notes from `CHANGELOG.md`
+2. Lints and tests
+3. Builds macOS (ARM, Intel) and static Linux (x86_64, ARM64) binaries
+4. Creates the tag, and the GitHub release with the notes, the merged pull requests, the binaries and `checksums.txt`
+5. Then, independently of each other:
+   - publishes to crates.io
+   - updates the formula in [homebrew-tap](https://github.com/limistah/homebrew-tap)
+   - builds the `.deb`, `.rpm` and `.apk` and adds them to the release
 
-2. **Issues**
-   - Bug reports per release
-   - Time to fix critical bugs
-   - User satisfaction
+Nothing is published before step 4.
 
-3. **Adoption**
-   - Stars on GitHub
-   - Forks
-   - Contributors
+## When something fails
 
-## Documentation Checklist
+- **Before the GitHub release exists:** re-run the failed jobs. If the code needs a fix, bring it through `dev` and `master` and open another PR into `release` with the same version.
+- **After it exists:** re-run only the failed job. If the code needs a fix, release the next patch version.
 
-Before each release, ensure:
+## Hotfixes
 
-- [ ] README.md is up to date
-- [ ] CHANGELOG.md includes all changes
-- [ ] Examples work with new version
-- [ ] API documentation is current
-- [ ] Installation instructions are tested
-- [ ] Migration guide (for breaking changes)
+Branch from `master`, fix and set the patch version, open a PR into `master`, release as above, then merge `master` back into `dev`.
 
-## Communication Channels
+## Where people get heimdal
 
-### Where to Announce:
-1. **Primary**
-   - GitHub Releases (automatic)
-   - GitHub Discussions
-
-2. **Secondary** (optional)
-   - Twitter/X
-   - Reddit (r/rust, r/commandline, r/unixporn)
-   - Hacker News
-   - Lobsters
-
-3. **Community**
-   - Discord/Slack (if created)
-   - Mailing list (if created)
-
-## Long-Term Goals
-
-### Future Distribution Channels:
-- [ ] Debian/Ubuntu PPA
-- [ ] Fedora COPR
-- [ ] Snap package
-- [ ] Flatpak
-- [ ] Windows (Scoop, Chocolatey)
-- [ ] Docker image
-
-### Automation Improvements:
-- [ ] Automated Homebrew formula updates
-- [ ] Automated AUR updates
-- [ ] Automated changelog generation
-- [ ] Binary verification/signing
-
-## Resources
-
-- **GitHub Actions Docs**: https://docs.github.com/en/actions
-- **Cargo Publishing**: https://doc.rust-lang.org/cargo/reference/publishing.html
-- **Homebrew Formula**: https://docs.brew.sh/Formula-Cookbook
-- **AUR Guidelines**: https://wiki.archlinux.org/title/AUR_submission_guidelines
-- **Semantic Versioning**: https://semver.org/
-
-## Questions?
-
-For questions about releases, open a GitHub Discussion or contact the maintainers.
+| Channel | Updated by |
+|---|---|
+| GitHub releases and `install.sh` | The release workflow |
+| Homebrew (macOS) | The release workflow |
+| crates.io | The release workflow |
+| `.deb`, `.rpm`, `.apk` on the GitHub release | The release workflow |
+| [apt-repo](https://github.com/limistah/apt-repo), [apk-repo](https://github.com/limistah/apk-repo) | **Not maintained**: apt-repo is still at 3.0.1 |

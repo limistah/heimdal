@@ -2,7 +2,6 @@
 
 use crate::config::DefaultsConfig;
 use anyhow::Result;
-use defaults_rs::{Domain, Preferences};
 
 /// Check if a domain should be included based on config filters.
 ///
@@ -25,18 +24,8 @@ pub fn should_include_domain(domain: &str, config: &DefaultsConfig) -> bool {
 
 /// List all user domains filtered by config.
 pub fn list_filtered_domains(config: &DefaultsConfig) -> Result<Vec<String>> {
-    let all_domains = Preferences::list_domains()?;
-    let mut filtered: Vec<String> = all_domains
-        .into_iter()
-        .filter_map(|d| {
-            if let Domain::User(name) = d {
-                if should_include_domain(&name, config) {
-                    return Some(name);
-                }
-            }
-            None
-        })
-        .collect();
+    let mut filtered = crate::defaults::system::list_domains()?;
+    filtered.retain(|name| should_include_domain(name, config));
     filtered.sort();
     Ok(filtered)
 }

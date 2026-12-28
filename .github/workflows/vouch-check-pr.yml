@@ -1,33 +1,33 @@
 name: Vouch — Check PR
 
+# Fails for authors who aren't vouched. It can't close their PR: on PRs from
+# forks only `pull_request_target` has the access for that, and GitHub blocks
+# that event on public repositories unless a policy in the settings allows it.
+# After vouching someone, re-run this check on their PR.
 on:
-  pull_request_target:
-    types: [opened]
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
 
 jobs:
   check:
     runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: mitchellh/vouch/action/setup-vouch@main
-
-      - uses: mitchellh/vouch/action/check-pr@main
+      # Reads VOUCHED.td from the default branch, so a PR can't vouch its author.
+      - name: Check the author
+        id: author
+        uses: mitchellh/vouch/action/check-user@d66fa29a64600490892131ad87597c30c91fcac4 # main
         with:
-          repo: ${{ github.repository }}
-          pr-number: ${{ github.event.pull_request.number }}
+          user: ${{ github.event.pull_request.user.login }}
           vouched-file: VOUCHED.td
-          auto-close: true
-          close-message: |
-            👋 Thanks for the PR!
-
-            Heimdal uses a contributor trust system to keep the project healthy.
-            To contribute, you need to be vouched by a maintainer first.
-
-            **How to get vouched:** Open an issue, introduce yourself briefly —
-            who you are and what you're looking to contribute. A maintainer will
-            vouch you so your PRs can be reviewed going forward.
+          allow-fail: true
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Explain how to get vouched
+        if: steps.author.outputs.vouched != 'true'
+        run: |
+          echo "::error title=You need to be vouched first::Heimdal uses a contributor trust system to keep the project healthy. How to get vouched: open an issue and introduce yourself briefly, who you are and what you're looking to contribute. A maintainer will vouch you so your PRs can be reviewed going forward."
+          exit 1

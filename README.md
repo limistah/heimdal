@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/limistah/heimdal)](https://github.com/limistah/heimdal/releases)
 [![Crates.io](https://img.shields.io/crates/v/heimdal)](https://crates.io/crates/heimdal)
 [![License](https://img.shields.io/github/license/limistah/heimdal)](LICENSE)
-[![Rust Version](https://img.shields.io/badge/rust-1.70%2B-blue.svg)](https://www.rust-lang.org)
+[![Rust Version](https://img.shields.io/badge/rust-1.88%2B-blue.svg)](https://www.rust-lang.org)
 [![Documentation](https://img.shields.io/badge/docs-wiki-blue)](https://github.com/limistah/heimdal/wiki)
 
 **A universal dotfile and system configuration manager built in Rust**
@@ -25,15 +25,12 @@ Heimdal automatically manages your dotfiles, installs packages, and keeps your d
 brew install limistah/tap/heimdal
 ```
 
-**APT (Debian/Ubuntu)**
-```bash
-# One-line setup
-curl -fsSL https://raw.githubusercontent.com/limistah/heimdal/main/scripts/install-deb.sh | bash
+**Debian/Ubuntu and Fedora/RHEL (x86_64)**
 
-# Or manual
-curl -fsSL https://limistah.github.io/heimdal/gpg | sudo gpg --dearmor -o /usr/share/keyrings/heimdal-archive-keyring.gpg
-echo "deb [signed-by=/usr/share/keyrings/heimdal-archive-keyring.gpg] https://limistah.github.io/heimdal/deb stable main" | sudo tee /etc/apt/sources.list.d/heimdal.list
-sudo apt update && sudo apt install heimdal
+Download the `.deb` or `.rpm` from the [latest release](https://github.com/limistah/heimdal/releases/latest), then:
+```bash
+sudo apt install ./heimdal_*_amd64.deb      # Debian/Ubuntu
+sudo dnf install ./heimdal-*.x86_64.rpm     # Fedora/RHEL
 ```
 
 **Cargo (All Platforms)**
@@ -43,35 +40,38 @@ cargo install heimdal
 
 **Universal installer**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/limistah/heimdal/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/limistah/heimdal/master/install.sh | bash
 ```
 
 **More installation options:** [Installation Guide →](https://github.com/limistah/heimdal/wiki/Installation)
 
 ### Setup (2 minutes)
 
-**New to dotfiles?**
+**New to dotfiles, or coming from Stow, dotbot, chezmoi, yadm or homesick?**
 ```bash
 heimdal wizard
 ```
 
-The interactive wizard guides you through:
-- Smart scanning with real-time progress
-- Interactive file and package selection
-- Smart profile names (auto-generated from hostname/OS)
-- Git sync setup with remote configuration
+The wizard starts a new `heimdal.yaml`, imports the dotfiles you have, or clones an existing repo. To see what an import would look like first, run `heimdal import --path ~/.dotfiles --preview`.
 
-**Migrating from Stow, dotbot, chezmoi, yadm, or homesick?**
+**Setting up another machine?**
 ```bash
-heimdal wizard  # Choose "Import existing dotfiles"
-heimdal import --path ~/.dotfiles --preview  # Preview before importing
+heimdal init --repo <your-dotfiles-repo> --profile <profile>
+heimdal apply
 ```
 
-**Cloning to a new machine?**
-```bash
-git clone <your-dotfiles-repo> ~/.dotfiles
-cd ~/.dotfiles
-heimdal apply
+`apply` shows what it changed. Run it again whenever you edit your config:
+```
+Packages
+  - hello (homebrew)  no longer in heimdal.yaml
+  + jq              4s
+  + ripgrep         8s
+
+Dotfiles
+  + ~/.zshrc
+  + ~/.config/nvim
+
+✓ Done in 9s · 5 changes, 2 already up to date
 ```
 
 [Learn more →](https://github.com/limistah/heimdal/wiki/Quick-Start)
@@ -80,26 +80,30 @@ heimdal apply
 
 ##  Key Features
 
--  **Universal Package Management** - One config for Homebrew, APT, DNF, Pacman, and Mac App Store
--  **Intelligent Symlinking** - GNU Stow-compatible with automatic conflict resolution
--  **Smart Package Discovery** - Native OS package manager search (brew, apt, dnf, pacman, apk)
+-  **Universal Package Management** - One config for Homebrew, APT, DNF, Pacman, apk, and Mac App Store
+-  **Removes What You Delete** - Take a package out of your config and heimdal offers to uninstall it
+-  **YAML or Lua** - Keep it simple with `heimdal.yaml`, or program your setup in `heimdal.lua`
+-  **Language Tools** - npm, cargo, go, gem, and pip tools in the same config
+-  **Safe Symlinking** - GNU Stow-compatible, and leaves existing files alone unless you pass `--backup` or `--force`
+-  **Package Search** - Search with your system's own package manager (brew, apt, dnf, pacman, apk)
 -  **Secret Management** - Secure storage using OS keychains (macOS Keychain, Linux Secret Service)
 -  **Template System** - Machine-specific configs with variable substitution
--  **Git-Based Sync** - Keep configs in sync across machines with automatic conflict detection
+-  **Git-Based Sync** - Pull and apply changes from your other machines, by hand or in the background
+-  **Shell History Sync** - Search your history across machines, stored encrypted
+-  **macOS Defaults** - Keep your macOS preferences in the same repo
 -  **Profile System** - Different configs for work, personal, and server machines
--  **Interactive Wizard** - Guided setup with smart defaults
 -  **Import Support** - Migrate from Stow, dotbot, chezmoi, yadm, homesick
--  **Rollback Support** - Easily revert to previous configurations
+-  **Rollback Support** - Go back to an earlier version of your dotfiles
 -  **Hooks System** - Run custom scripts before/after installation
 -  **Dry-Run Mode** - Preview changes before applying them
 
-[Explore all features →](https://github.com/limistah/heimdal/wiki/Features)
+[Explore all commands →](https://github.com/limistah/heimdal/wiki/Commands-Overview)
 
 ---
 
 ## Package System
 
-Packages are declared directly in `heimdal.yaml` using a `packages:` section. Use `common:` for packages with the same name across all OS package managers, or per-manager keys (`homebrew:`, `apt:`, `dnf:`, `pacman:`, `apk:`) when names differ or a package is OS-specific. A top-level `packages:` section applies to all profiles; each profile can also define its own `packages:`.
+Packages are declared directly in `heimdal.yaml` using a `packages:` section. Use `common:` for packages with the same name across all OS package managers, or per-manager keys (`homebrew:`, `homebrew_casks:`, `mas:`, `apt:`, `dnf:`, `pacman:`, `apk:`) when names differ or a package is OS-specific. macOS apps from Homebrew go under `homebrew_casks:`. A top-level `packages:` section applies to all profiles; each profile can also define its own `packages:`.
 
 ```yaml
 heimdal:
@@ -114,13 +118,13 @@ profiles:
   default:
     packages:
       common: [ripgrep, fzf]
-      homebrew: [iterm2]
+      homebrew_casks: [iterm2]
       apt: [build-essential]
 
   work:
     extends: default
     packages:
-      homebrew: [slack, zoom]
+      homebrew_casks: [slack, zoom]
 ```
 
 A `common:` entry can also be an object instead of a plain string, for packages whose name differs by ecosystem (VS Code is `visual-studio-code` on a Homebrew cask but `code` on apt/dnf/pacman). `default` is used whenever the manager that actually runs has no override of its own:
@@ -137,6 +141,16 @@ packages:
       apk: docker
 ```
 
+### Removing Packages
+
+Delete a package from `heimdal.yaml` and the next `heimdal apply` or `heimdal sync` offers to uninstall it. Only packages heimdal has recorded are touched, and only when no profile lists them any more. Packages that something else depends on are kept.
+
+```yaml
+prune: ask    # ask (default) | auto (uninstall without asking) | off
+```
+
+Use `--prune` or `--no-prune` to override this for one run. Background auto-sync has no terminal to ask in, so it only removes packages with `prune: auto`.
+
 ### Search & Install
 ```bash
 # Search via the native OS package manager
@@ -144,6 +158,9 @@ heimdal packages search neovim
 
 # Add a package to heimdal.yaml
 heimdal packages add neovim
+
+# Compare your config with what is installed
+heimdal status --packages
 ```
 
 ### Supported Package Managers
@@ -152,10 +169,6 @@ heimdal packages add neovim
 - **Fedora/RHEL/CentOS**: DNF/YUM
 - **Arch/Manjaro**: Pacman
 - **Alpine**: apk
-
-### Smart Features
-- ✅ Dependency detection and suggestions
-- ✅ Installation status checking
 
 ## Toolchain Packages
 
@@ -192,6 +205,36 @@ At `apply` time, every toolchain manager actually present on the machine runs it
 
 ---
 
+## Programmable Config (Lua)
+
+Prefer code? Use `heimdal.lua` instead of `heimdal.yaml`. It returns the same structure, so you can use variables, conditions and loops:
+
+```lua
+local mac = heimdal.os == "macos"
+return {
+  heimdal = { version = "1" },
+  profiles = {
+    default = {
+      packages = { common = { "git", "ripgrep", mac and "mas" } },
+      dotfiles = heimdal.glob(".config/*"),
+      hooks = {
+        post_apply = {
+          function(run)
+            if run.changed(".config/nvim") then
+              run.sh("nvim --headless '+Lazy! sync' +qa")
+            end
+          end,
+        },
+      },
+    },
+  },
+}
+```
+
+`heimdal config convert` turns your existing YAML file into Lua. See [`examples/heimdal.lua`](examples/heimdal.lua).
+
+---
+
 ## Architecture
 
 ### [`limistah/heimdal`](https://github.com/limistah/heimdal) (This repo)
@@ -203,7 +246,7 @@ The main CLI tool - installation, configuration, and management commands.
 - Core functionality improvements
 - Documentation updates
 
-[Development Guide →](https://github.com/limistah/heimdal/wiki/CLI-Development)
+[Contributing Guide →](docs/dev/CONTRIBUTING.md)
 
 ### How It Works
 
@@ -230,9 +273,8 @@ User → Heimdal CLI → Package Manager (brew/apt/dnf/pacman/apk)
 - [Troubleshooting](https://github.com/limistah/heimdal/wiki/Troubleshooting)
 
 ### For Contributors
-- [CLI Development Guide](https://github.com/limistah/heimdal/wiki/CLI-Development)
-- [Testing Guide](docs/dev/TESTING.md)
 - [Contributing Guide](docs/dev/CONTRIBUTING.md)
+- [Testing Guide](docs/dev/TESTING.md)
 
 ### Technical Docs
 - [Architecture Overview](docs/ARCHITECTURE.md)
@@ -256,21 +298,27 @@ packages:
 
 profiles:
   default:
+    dotfiles:
+      - .zshrc                     # linked to ~/.zshrc
+      - .config/nvim
+      - source: git/gitconfig      # or say where it goes
+        target: ~/.gitconfig
     packages:
       common: [ripgrep, fzf]
-      homebrew: [iterm2]
+      homebrew_casks: [iterm2]
       apt: [build-essential]
 
   work:
     extends: default
     packages:
-      homebrew: [slack, zoom]
+      homebrew_casks: [slack, zoom]
 ```
 
 **More examples:**
 - [Minimal configuration](examples/minimal.yaml)
 - [Full-featured setup](examples/full.yaml)
 - [Cross-platform configuration](examples/multi-platform.yaml)
+- [Programmable configuration in Lua](examples/heimdal.lua)
 
 ---
 
@@ -284,7 +332,7 @@ heimdal wizard
 # Apply your configuration
 heimdal apply
 
-# Sync changes to/from Git
+# Pull the latest changes from Git and apply them
 heimdal sync
 
 # Check status
@@ -305,8 +353,11 @@ heimdal packages search ripgrep
 # Add a package to heimdal.yaml
 heimdal packages add ripgrep
 
-# List installed packages
+# List your packages and whether they are installed
 heimdal packages list --installed
+
+# Uninstall what you deleted from the config, without asking
+heimdal apply --prune
 ```
 
 ### Advanced Features
@@ -317,18 +368,21 @@ heimdal apply --dry-run
 # Import from existing dotfiles
 heimdal import --path ~/old-dotfiles
 
+# Turn heimdal.yaml into heimdal.lua
+heimdal config convert --preview
+
 # Rollback to previous state
 heimdal rollback
 
-# View sync history
-heimdal history
+# Search shell history from all your machines
+heimdal history search
 
 # Manage secrets
-heimdal secret set API_KEY "secret-value"
+heimdal secret add API_KEY
 heimdal secret get API_KEY
 ```
 
-[See full CLI reference →](https://github.com/limistah/heimdal/wiki/CLI-Reference)
+[See all commands →](https://github.com/limistah/heimdal/wiki/Commands-Overview)
 
 ---
 
@@ -356,7 +410,7 @@ We welcome contributions! Here's how to get involved:
 8. Push to your fork: `git push origin feature/amazing-feature`
 9. Open a Pull Request
 
-[See full CLI development guide →](https://github.com/limistah/heimdal/wiki/CLI-Development)
+[See the full contributing guide →](docs/dev/CONTRIBUTING.md)
 
 ---
 
@@ -366,9 +420,11 @@ Heimdal uses the following directories:
 
 - `~/.heimdal/` - Heimdal state and data
   - `state.json` - Current state (active profile, last sync, etc.)
-  - `backups/` - Backup of overwritten files
+  - `backups/` - Files replaced by `apply --backup`
+  - `logs/` - What each install did, with full error messages
 - `~/.dotfiles/` - Default dotfiles directory (customizable via config)
-- `/usr/local/bin/heimdal` - Heimdal binary (or `~/.cargo/bin/heimdal`)
+
+The `heimdal` binary is wherever you installed it from: Homebrew's `bin`, `~/.cargo/bin`, or `/usr/local/bin` (universal installer).
 
 ---
 

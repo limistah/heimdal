@@ -1,36 +1,49 @@
 use crate::cli::{ApplyArgs, SyncArgs};
 use crate::config::CommandContext;
 use crate::git::GitRepo;
-use crate::hooks::run_hooks;
-use crate::progress::ApplyProgress;
-use crate::utils::{info, success};
+use crate::hooks::{run_hooks, HookContext};
+use crate::progress::{plural, ApplyProgress};
+use crate::utils::{get_verbosity, success, Verbosity};
 use anyhow::Result;
 
 pub fn run(args: SyncArgs) -> Result<()> {
     // Acquire lock to prevent concurrent operations
     let _lock = crate::lock::HeimdallLock::acquire()?;
 
-    let ctx = CommandContext::load()?;
-
-    if args.dry_run {
-        info("Dry-run mode — no changes will be made");
-    }
+    let mut ctx = CommandContext::load()?;
+    let dotfiles_dir = ctx.state.dotfiles_path.clone();
 
     // pre_sync hooks
-    // NOTE: sync uses a noop progress display — hook stdout/stderr is piped and
-    // discarded on success; on failure the error propagates but no output is printed
-    // above a progress bar. Consider adding a dedicated sync progress in a future task.
     {
-        let p = ApplyProgress::noop();
-        let stage = p.stage(1, "Pre-sync hooks");
-        let mut vp = stage.hook_viewport();
-        run_hooks(&ctx.profile.hooks.pre_sync, args.dry_run, &stage, &mut vp)?;
+        let p = sync_progress();
+        let stage = p.stage("Pre-sync hooks");
+        run_hooks(
+            &ctx.profile.hooks.pre_sync,
+            args.dry_run,
+            &stage,
+            HookContext {
+                phase: "pre_sync",
+                dotfiles_dir: &dotfiles_dir,
+                file: &ctx.file,
+                fingerprints: &mut ctx.state.hook_fingerprints,
+            },
+        )?;
     }
 
     // pull
     let repo = GitRepo::open(&ctx.state.dotfiles_path);
-    info("Pulling from remote...");
-    repo.pull(args.dry_run)?;
+    {
+        let p = sync_progress();
+        let stage = p.stage("Dotfiles repo");
+        if args.dry_run {
+            stage.note("would pull from the remote");
+        } else {
+            let commits = stage.suspend(|| repo.pull())?;
+            if commits > 0 {
+                stage.changed("pulled", &plural(commits, "new commit"));
+            }
+        }
+    }
 
     // Sync history if enabled in config (default: true for both flags)
     let history_enabled = ctx
@@ -44,26 +57,54 @@ pub fn run(args: SyncArgs) -> Result<()> {
         crate::commands::history::sync::run_sync(args.dry_run)?;
     }
 
-    // apply
-    crate::commands::apply::run(ApplyArgs {
+    // apply — `run_locked`, because this function already holds the lock
+    crate::commands::apply::run_locked(ApplyArgs {
         dry_run: args.dry_run,
+        prune: args.prune,
+        no_prune: args.no_prune,
         ..Default::default()
     })?;
 
     // post_sync hooks
     {
-        let p = ApplyProgress::noop();
-        let stage = p.stage(1, "Post-sync hooks");
-        let mut vp = stage.hook_viewport();
-        run_hooks(&ctx.profile.hooks.post_sync, args.dry_run, &stage, &mut vp)?;
+        let p = sync_progress();
+        let stage = p.stage("Post-sync hooks");
+        run_hooks(
+            &ctx.profile.hooks.post_sync,
+            args.dry_run,
+            &stage,
+            HookContext {
+                phase: "post_sync",
+                dotfiles_dir: &dotfiles_dir,
+                file: &ctx.file,
+                fingerprints: &mut ctx.state.hook_fingerprints,
+            },
+        )?;
     }
 
     if !args.dry_run {
-        let mut s = ctx.state;
+        // Reload: apply just saved its own changes, which `ctx` predates.
+        let mut s = crate::state::State::load()?;
+        let sync_only =
+            |key: &String| key.starts_with("pre_sync:") || key.starts_with("post_sync:");
+        s.hook_fingerprints.extend(
+            ctx.state
+                .hook_fingerprints
+                .into_iter()
+                .filter(|(key, _)| sync_only(key)),
+        );
         s.last_sync = Some(chrono::Utc::now());
         s.save()?;
     }
 
     success("Sync complete");
     Ok(())
+}
+
+fn sync_progress() -> ApplyProgress {
+    if get_verbosity() == Verbosity::Quiet {
+        ApplyProgress::noop()
+    } else {
+        ApplyProgress::new()
+    }
 }

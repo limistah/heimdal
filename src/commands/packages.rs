@@ -1,5 +1,6 @@
 use crate::cli::PackagesCmd;
-use crate::config::{load_config, write_config, PackageMap};
+use crate::config::{load_config, PackageMap};
+use crate::config_edit;
 use crate::state::State;
 use crate::utils::{info, success, warning};
 use anyhow::Result;
@@ -77,6 +78,16 @@ pub fn format_report(report: &crate::report::InstallReport, failed_only: bool) -
                 ));
             }
         }
+        if !report.removed.is_empty() {
+            out.push_str(&format!(
+                "\n{} ({})\n",
+                "Removed".yellow().bold(),
+                report.removed.len()
+            ));
+            for e in &report.removed {
+                out.push_str(&format!("  - {} ({})\n", e.package, e.manager));
+            }
+        }
         if !report.skipped.is_empty() {
             out.push_str(&format!(
                 "\n{} ({})\n",
@@ -97,7 +108,7 @@ pub fn format_report(report: &crate::report::InstallReport, failed_only: bool) -
 
 fn list(installed: bool) -> Result<()> {
     let state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let config = load_config(&config_path)?;
     let profile = config.profiles.get(&state.active_profile).ok_or_else(|| {
         crate::error::HeimdallError::ProfileNotFound {
@@ -173,7 +184,7 @@ fn format_package_line(
         Some(sets) => {
             let is_installed = sets
                 .get(manager_field)
-                .map(|ids| ids.contains(pkg))
+                .map(|ids| ids.contains(crate::packages::listed_name(manager_field, pkg)))
                 .unwrap_or(false);
             format!(
                 "  - {} ({})",
@@ -186,7 +197,7 @@ fn format_package_line(
 
 fn add(pkg: &str, manager: Option<&str>, no_install: bool, id: Option<u64>) -> Result<()> {
     let state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let mut config = load_config(&config_path)?;
 
     // Determine which manager field to update
@@ -237,7 +248,21 @@ fn add(pkg: &str, manager: Option<&str>, no_install: bool, id: Option<u64>) -> R
             .packages
             .mas
             .push(serde_json::json!({ "id": app_id, "name": pkg }));
-        write_config(&config_path, &config)?;
+        let item = serde_yaml_ng::Mapping::from_iter([
+            ("id".into(), app_id.into()),
+            ("name".into(), pkg.into()),
+        ]);
+        let path = ["profiles", &state.active_profile, "packages", "mas"];
+        let by_hand = by_hand_add(
+            &path,
+            &format!(
+                "{{ id = {app_id}, name = {} }}",
+                crate::lua_config::quote(pkg)
+            ),
+        );
+        config_edit::save(&config_path, &config, &by_hand, |text| {
+            config_edit::add_item(text, &path, &item.into())
+        })?;
         success(&format!("Added '{}' (id {}) to mas packages", pkg, app_id));
 
         if !no_install {
@@ -268,7 +293,12 @@ fn add(pkg: &str, manager: Option<&str>, no_install: bool, id: Option<u64>) -> R
     }
 
     list.push(pkg.to_string());
-    write_config(&config_path, &config)?;
+    let field = mgr.replace("homebrew-cask", "homebrew_casks");
+    let path = ["profiles", &state.active_profile, "packages", &field];
+    let by_hand = by_hand_add(&path, &crate::lua_config::quote(pkg));
+    config_edit::save(&config_path, &config, &by_hand, |text| {
+        config_edit::add_item(text, &path, &pkg.into())
+    })?;
     success(&format!("Added '{}' to {} packages", pkg, mgr));
 
     if !no_install {
@@ -277,9 +307,14 @@ fn add(pkg: &str, manager: Option<&str>, no_install: bool, id: Option<u64>) -> R
     Ok(())
 }
 
+/// What to add to `heimdal.lua`, for [`config_edit::save`].
+fn by_hand_add(path: &[&str], item: &str) -> String {
+    format!("Add this to {} yourself:\n\n    {item},\n", path.join("."))
+}
+
 fn remove(pkg: &str, no_uninstall: bool) -> Result<()> {
     let state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let mut config = load_config(&config_path)?;
 
     let profile = config
@@ -290,22 +325,25 @@ fn remove(pkg: &str, no_uninstall: bool) -> Result<()> {
         })?;
 
     let mut removed = false;
+    let mut edited_fields: Vec<&str> = Vec::new();
     macro_rules! remove_from {
-        ($field:expr) => {
-            let before = $field.len();
-            $field.retain(|p| p != pkg);
-            if $field.len() < before {
+        ($field:ident) => {
+            let list = &mut profile.packages.$field;
+            let before = list.len();
+            list.retain(|p| p != pkg);
+            if list.len() < before {
                 removed = true;
+                edited_fields.push(stringify!($field));
             }
         };
     }
 
-    remove_from!(profile.packages.homebrew);
-    remove_from!(profile.packages.homebrew_casks);
-    remove_from!(profile.packages.apt);
-    remove_from!(profile.packages.dnf);
-    remove_from!(profile.packages.pacman);
-    remove_from!(profile.packages.apk);
+    remove_from!(homebrew);
+    remove_from!(homebrew_casks);
+    remove_from!(apt);
+    remove_from!(dnf);
+    remove_from!(pacman);
+    remove_from!(apk);
 
     // mas entries are objects ({ id, name }) rather than plain strings, so
     // match against either the app name or the numeric App Store id.
@@ -321,15 +359,31 @@ fn remove(pkg: &str, no_uninstall: bool) -> Result<()> {
     });
     if profile.packages.mas.len() < mas_before {
         removed = true;
+        edited_fields.push("mas");
     }
 
     if removed {
-        write_config(&config_path, &config)?;
+        let is_pkg = |v: &serde_yaml_ng::Value| {
+            v.as_str() == Some(pkg)
+                || v.get("name").and_then(|n| n.as_str()) == Some(pkg)
+                || v.get("id")
+                    .and_then(|i| i.as_u64())
+                    .is_some_and(|i| i.to_string() == pkg)
+        };
+        let by_hand = format!(
+            "Delete '{pkg}' from it yourself. The next 'heimdal apply' then offers to uninstall it."
+        );
+        config_edit::save(&config_path, &config, &by_hand, |text| {
+            edited_fields.iter().try_fold(text.to_string(), |t, field| {
+                let path = ["profiles", &state.active_profile, "packages", field];
+                config_edit::remove_items(&t, &path, is_pkg)
+            })
+        })?;
         success(&format!("Removed '{}' from config", pkg));
         if !no_uninstall {
             warning(&format!(
-                "'{}' was removed from config but NOT uninstalled from your system. \
-                Run the appropriate uninstall command manually if needed.",
+                "'{}' is still installed. If heimdal installed it, the next \
+                'heimdal apply' will offer to uninstall it.",
                 pkg
             ));
         }
@@ -499,6 +553,7 @@ mod tests {
                 package: "ripgrep".into(),
             }],
             skipped: vec![],
+            removed: vec![],
             failed: vec![crate::report::FailedEntry {
                 manager: "apt".into(),
                 package: "curl".into(),

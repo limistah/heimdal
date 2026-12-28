@@ -3,6 +3,8 @@ use heimdal::lock::HeimdallLock;
 use predicates::prelude::*;
 use serial_test::serial;
 
+mod common;
+
 /// Helper to ensure no lock exists before test
 fn cleanup_lock() {
     let _ = HeimdallLock::force_unlock();
@@ -11,6 +13,7 @@ fn cleanup_lock() {
 #[test]
 #[serial]
 fn test_state_lock_info_no_lock() {
+    common::isolate();
     cleanup_lock();
 
     let mut cmd = Command::cargo_bin("heimdal").unwrap();
@@ -24,6 +27,7 @@ fn test_state_lock_info_no_lock() {
 #[test]
 #[serial]
 fn test_state_lock_info_with_active_lock() {
+    common::isolate();
     cleanup_lock();
 
     // Create a lock
@@ -42,6 +46,7 @@ fn test_state_lock_info_with_active_lock() {
 #[test]
 #[serial]
 fn test_state_unlock_without_force() {
+    common::isolate();
     cleanup_lock();
 
     // Create a lock
@@ -61,6 +66,7 @@ fn test_state_unlock_without_force() {
 #[test]
 #[serial]
 fn test_state_unlock_with_force() {
+    common::isolate();
     cleanup_lock();
 
     // Create a lock
@@ -83,6 +89,7 @@ fn test_state_unlock_with_force() {
 #[test]
 #[serial]
 fn test_state_unlock_force_when_no_lock() {
+    common::isolate();
     cleanup_lock();
 
     let mut cmd = Command::cargo_bin("heimdal").unwrap();

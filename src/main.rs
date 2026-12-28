@@ -1,6 +1,7 @@
 mod cli;
 mod commands;
 mod config;
+mod config_edit;
 mod crypto;
 // The defaults module is only built on macOS.
 #[cfg(target_os = "macos")]
@@ -12,9 +13,12 @@ mod hooks;
 mod import;
 mod key;
 mod lock;
+mod lua_config;
+mod lua_convert;
 mod packages;
 mod privilege;
 mod progress;
+mod prune;
 mod report;
 mod secrets;
 mod state;
@@ -67,6 +71,7 @@ fn run(cli: Cli) -> Result<()> {
         Commands::Wizard => commands::wizard::run(),
         Commands::Validate(args) => commands::validate::run(args),
         Commands::Rollback(args) => commands::rollback::run(args),
+        Commands::Config { action } => commands::config::run(action),
         Commands::State { action } => commands::state::run(action),
         Commands::AutoSync { action } => commands::autosync::run(action),
         Commands::Key { action } => commands::key::run(action),

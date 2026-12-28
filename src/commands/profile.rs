@@ -1,5 +1,6 @@
 use crate::cli::ProfileCmd;
-use crate::config::{load_config, resolve_profile, write_config, Profile};
+use crate::config::{load_config, resolve_profile, Profile};
+use crate::config_edit;
 use crate::error::HeimdallError;
 use crate::state::State;
 use crate::utils::{info, success};
@@ -19,7 +20,7 @@ pub fn run(action: ProfileCmd) -> Result<()> {
 
 fn list() -> Result<()> {
     let state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let config = load_config(&config_path)?;
 
     let mut names: Vec<_> = config.profiles.keys().cloned().collect();
@@ -43,7 +44,7 @@ fn current() -> Result<()> {
 
 fn switch(name: &str, no_apply: bool) -> Result<()> {
     let mut state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let config = load_config(&config_path)?;
 
     if !config.profiles.contains_key(name) {
@@ -73,7 +74,7 @@ fn switch(name: &str, no_apply: bool) -> Result<()> {
 
 fn show(name: Option<&str>, resolved: bool) -> Result<()> {
     let state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let config = load_config(&config_path)?;
 
     let profile_name = name.unwrap_or(&state.active_profile);
@@ -124,7 +125,7 @@ fn show(name: Option<&str>, resolved: bool) -> Result<()> {
 
 fn create(name: &str, extends: Option<&str>) -> Result<()> {
     let state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let mut config = load_config(&config_path)?;
 
     if config.profiles.contains_key(name) {
@@ -149,14 +150,28 @@ fn create(name: &str, extends: Option<&str>) -> Result<()> {
     };
 
     config.profiles.insert(name.to_string(), new_profile);
-    write_config(&config_path, &config)?;
+    // Only `extends`: spelling out every default would be noise.
+    let entry = match extends {
+        Some(parent) => serde_yaml_ng::Mapping::from_iter([("extends".into(), parent.into())]),
+        None => serde_yaml_ng::Mapping::new(),
+    };
+    let body = extends.map_or(String::new(), |p| {
+        format!(" extends = {} ", crate::lua_config::quote(p))
+    });
+    let by_hand = format!(
+        "Add this to profiles yourself:\n\n    [{}] = {{{body}}},\n",
+        crate::lua_config::quote(name)
+    );
+    config_edit::save(&config_path, &config, &by_hand, |text| {
+        config_edit::add_entry(text, &["profiles"], name, &entry.into())
+    })?;
     success(&format!("Created profile '{}'", name));
     Ok(())
 }
 
 fn clone_profile(source: &str, dest: &str) -> Result<()> {
     let state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let mut config = load_config(&config_path)?;
 
     let source_profile = config
@@ -171,15 +186,19 @@ fn clone_profile(source: &str, dest: &str) -> Result<()> {
         anyhow::bail!("Profile '{}' already exists.", dest);
     }
 
+    let entry = serde_yaml_ng::to_value(&source_profile)?;
     config.profiles.insert(dest.to_string(), source_profile);
-    write_config(&config_path, &config)?;
+    let by_hand = format!("Copy profiles.{source} to profiles.{dest} yourself.");
+    config_edit::save(&config_path, &config, &by_hand, |text| {
+        config_edit::add_entry(text, &["profiles"], dest, &entry)
+    })?;
     success(&format!("Cloned '{}' → '{}'", source, dest));
     Ok(())
 }
 
 fn diff_profiles(profile1: Option<&str>, profile2: &str) -> Result<()> {
     let state = State::load()?;
-    let config_path = state.dotfiles_path.join("heimdal.yaml");
+    let config_path = crate::config::find_config(&state.dotfiles_path)?;
     let config = load_config(&config_path)?;
 
     let name1 = profile1.unwrap_or(&state.active_profile);

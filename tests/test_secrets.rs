@@ -1,7 +1,10 @@
 use assert_cmd::Command;
 
+mod common;
+
 #[test]
 fn test_secret_add_help() {
+    common::isolate();
     Command::cargo_bin("heimdal")
         .unwrap()
         .args(["secret", "add", "--help"])
@@ -11,6 +14,7 @@ fn test_secret_add_help() {
 
 #[test]
 fn test_secret_list_help() {
+    common::isolate();
     Command::cargo_bin("heimdal")
         .unwrap()
         .args(["secret", "list", "--help"])
@@ -20,6 +24,7 @@ fn test_secret_list_help() {
 
 #[test]
 fn test_secret_get_help() {
+    common::isolate();
     Command::cargo_bin("heimdal")
         .unwrap()
         .args(["secret", "get", "--help"])
@@ -29,6 +34,7 @@ fn test_secret_get_help() {
 
 #[test]
 fn test_secret_remove_help() {
+    common::isolate();
     Command::cargo_bin("heimdal")
         .unwrap()
         .args(["secret", "remove", "--help"])

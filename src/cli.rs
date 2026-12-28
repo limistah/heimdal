@@ -68,6 +68,11 @@ pub enum Commands {
     Validate(ValidateArgs),
     /// Rollback to a previous state
     Rollback(RollbackArgs),
+    /// Work with the config file
+    Config {
+        #[command(subcommand)]
+        action: ConfigCmd,
+    },
     /// State management
     State {
         #[command(subcommand)]
@@ -124,6 +129,14 @@ pub struct ApplyArgs {
     pub dotfiles_only: bool,
     #[arg(long, help = "Only install packages, skip symlinks")]
     pub packages_only: bool,
+    #[arg(
+        long,
+        conflicts_with = "no_prune",
+        help = "Uninstall packages deleted from heimdal.yaml without asking"
+    )]
+    pub prune: bool,
+    #[arg(long, help = "Don't check for packages deleted from heimdal.yaml")]
+    pub no_prune: bool,
 }
 
 #[derive(Args, Default)]
@@ -139,6 +152,14 @@ pub struct StatusArgs {
 pub struct SyncArgs {
     #[arg(short = 'n', long, help = "Preview without making changes")]
     pub dry_run: bool,
+    #[arg(
+        long,
+        conflicts_with = "no_prune",
+        help = "Uninstall packages deleted from heimdal.yaml without asking"
+    )]
+    pub prune: bool,
+    #[arg(long, help = "Don't check for packages deleted from heimdal.yaml")]
+    pub no_prune: bool,
 }
 
 #[derive(Args, Default)]
@@ -179,7 +200,7 @@ pub struct ImportArgs {
 
 #[derive(Args)]
 pub struct ValidateArgs {
-    #[arg(short, long, help = "Path to heimdal.yaml")]
+    #[arg(short, long, help = "Path to heimdal.yaml or heimdal.lua")]
     pub config: Option<String>,
 }
 
@@ -276,6 +297,9 @@ pub enum TemplateCmd {
         src: String,
         #[arg(short, long)]
         profile: Option<String>,
+        /// Print real secret values instead of <secret:name>
+        #[arg(long)]
+        show_secrets: bool,
     },
     /// List all templates
     List,
@@ -342,9 +366,17 @@ pub enum AutoSyncCmd {
 #[derive(Subcommand)]
 pub enum KeyCmd {
     /// Generate a new random bifrost key and store it in the OS keychain
-    Gen,
+    Gen {
+        /// Replace an existing key; data encrypted with it becomes unreadable
+        #[arg(long)]
+        force: bool,
+    },
     /// Set an existing bifrost key — always prompted interactively to avoid shell history exposure
-    Set,
+    Set {
+        /// Replace an existing, different key
+        #[arg(long)]
+        force: bool,
+    },
     /// Print the current bifrost key as hex (for backup or copying to another machine)
     Show,
     /// Export key as a passphrase-protected base64url blob (safe to store anywhere)
@@ -353,6 +385,9 @@ pub enum KeyCmd {
     Import {
         /// The base64url blob. If omitted, prompted interactively.
         blob: Option<String>,
+        /// Replace an existing, different key
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -419,5 +454,18 @@ pub enum DefaultsCmd {
     Sync {
         #[arg(short = 'n', long)]
         dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ConfigCmd {
+    /// Turn heimdal.yaml into heimdal.lua, a programmable config
+    Convert {
+        /// Path to the YAML config (default: the one in your dotfiles)
+        #[arg(short, long)]
+        config: Option<String>,
+        /// Print the result without changing anything
+        #[arg(long)]
+        preview: bool,
     },
 }

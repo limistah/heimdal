@@ -1,6 +1,7 @@
 use crate::cli::StatusArgs;
-use crate::config::{load_config, resolve_profile, Profile};
+use crate::config::{find_config, load_config_file, resolve_profile, Profile};
 use crate::git::{GitRepo, GitStatus};
+use crate::packages::listed_name;
 use crate::state::State;
 use crate::utils::{info, success, warning};
 use anyhow::Result;
@@ -53,10 +54,21 @@ pub fn run(args: StatusArgs) -> Result<()> {
 
     if args.packages {
         println!();
-        let config_path = state.dotfiles_path.join("heimdal.yaml");
-        let config = load_config(&config_path)?;
+        let (file, config) = load_config_file(&find_config(&state.dotfiles_path)?)?;
         let profile = resolve_profile(&config, &state.active_profile)?;
         print_package_drift(&profile);
+
+        let pending = crate::prune::pending(&file, &config, &state).remove;
+        if !pending.is_empty() {
+            warning(&format!(
+                "No longer in {}, but still installed:",
+                file.name()
+            ));
+            for (field, pkg) in &pending {
+                info(&format!("  - {} ({})", pkg, field));
+            }
+            info("Run 'heimdal apply' to uninstall them.");
+        }
     }
 
     Ok(())
@@ -101,10 +113,19 @@ pub fn compute_package_drift(
             let declared_set = declared.get(*field).unwrap_or(&empty);
             let installed_set = installed.get(*field).unwrap_or(&empty);
 
-            let mut missing: Vec<String> =
-                declared_set.difference(installed_set).cloned().collect();
-            let mut untracked: Vec<String> =
-                installed_set.difference(declared_set).cloned().collect();
+            let listed: HashSet<&str> =
+                declared_set.iter().map(|d| listed_name(field, d)).collect();
+
+            let mut missing: Vec<String> = declared_set
+                .iter()
+                .filter(|d| !installed_set.contains(listed_name(field, d)))
+                .cloned()
+                .collect();
+            let mut untracked: Vec<String> = installed_set
+                .iter()
+                .filter(|i| !listed.contains(i.as_str()))
+                .cloned()
+                .collect();
             if missing.is_empty() && untracked.is_empty() {
                 return None;
             }
@@ -127,9 +148,14 @@ fn print_package_drift(profile: &Profile) {
     // packages through, so a `common` entry isn't reported as drift twice
     // (once bare, once resolved) or missed entirely.
     let common_field = crate::packages::detect_manager().map(|m| m.field_name().to_string());
-    let declared =
+    let mut declared =
         crate::packages::declared_identifiers(&profile.packages, common_field.as_deref());
     let installed = crate::packages::query_installed();
+    // Packages for another operating system aren't missing here.
+    let managers = crate::packages::all_managers();
+    declared.retain(|field, _| {
+        installed.contains_key(field) || crate::packages::is_expected_here(field, &managers)
+    });
     let drift = compute_package_drift(&declared, &installed);
 
     if drift.is_empty() {
@@ -184,6 +210,22 @@ mod tests {
         assert_eq!(drift.len(), 1);
         assert_eq!(drift[0].label, "homebrew");
         assert_eq!(drift[0].missing, vec!["fzf".to_string()]);
+        assert!(drift[0].untracked.is_empty());
+    }
+
+    /// `brew list` shows the short name of a package from a tap.
+    #[test]
+    fn test_compute_package_drift_matches_packages_from_taps() {
+        let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
+        let declared = HashMap::from([(
+            "homebrew".to_string(),
+            set(&["someone/tap/tool", "someone/tap/gone"]),
+        )]);
+        let installed = HashMap::from([("homebrew".to_string(), set(&["tool"]))]);
+
+        let drift = compute_package_drift(&declared, &installed);
+        assert_eq!(drift.len(), 1);
+        assert_eq!(drift[0].missing, ["someone/tap/gone"]);
         assert!(drift[0].untracked.is_empty());
     }
 

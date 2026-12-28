@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct HeimdalConfig {
@@ -20,6 +20,22 @@ pub struct HeimdalConfig {
     pub defaults: Option<DefaultsConfig>,
     #[serde(default = "default_parallel_jobs")]
     pub parallel_jobs: usize,
+    /// What `apply`/`sync` do with packages deleted from this file.
+    #[serde(default)]
+    pub prune: PruneMode,
+}
+
+/// How to handle packages heimdal installed that are no longer declared.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PruneMode {
+    /// List them and ask before uninstalling. Without a terminal, only list.
+    #[default]
+    Ask,
+    /// Uninstall without asking.
+    Auto,
+    /// Never check.
+    Off,
 }
 
 fn default_parallel_jobs() -> usize {
@@ -293,6 +309,12 @@ pub struct ProfileHooks {
 #[serde(untagged)]
 pub enum HookEntry {
     Simple(String),
+    /// A function in `heimdal.lua`; see [`crate::lua_config::Program`].
+    Function {
+        lua_hook: usize,
+        /// Where it is defined, e.g. "heimdal.lua:12".
+        at: String,
+    },
     Full {
         command: String,
         #[serde(default)]
@@ -318,6 +340,7 @@ pub struct TemplateEntry {
 /// Common context loaded by most commands.
 pub struct CommandContext {
     pub state: crate::state::State,
+    pub file: ConfigFile,
     pub config: HeimdalConfig,
     pub profile: Profile,
 }
@@ -326,11 +349,11 @@ impl CommandContext {
     /// Load state, config, and resolved profile.
     pub fn load() -> anyhow::Result<Self> {
         let state = crate::state::State::load()?;
-        let config_path = state.dotfiles_path.join("heimdal.yaml");
-        let config = load_config(&config_path)?;
+        let (file, config) = load_config_file(&find_config(&state.dotfiles_path)?)?;
         let profile = resolve_profile(&config, &state.active_profile)?;
         Ok(Self {
             state,
+            file,
             config,
             profile,
         })
@@ -340,18 +363,81 @@ impl CommandContext {
     #[allow(dead_code)]
     pub fn load_with_profile(profile_name: &str) -> anyhow::Result<Self> {
         let state = crate::state::State::load()?;
-        let config_path = state.dotfiles_path.join("heimdal.yaml");
-        let config = load_config(&config_path)?;
+        let (file, config) = load_config_file(&find_config(&state.dotfiles_path)?)?;
         let profile = resolve_profile(&config, profile_name)?;
         Ok(Self {
             state,
+            file,
             config,
             profile,
         })
     }
 }
 
+/// Names a config file can have in the dotfiles repo.
+pub const FILE_NAMES: [&str; 2] = ["heimdal.yaml", "heimdal.lua"];
+
+/// The config file in `dotfiles_dir`. When there is none, the path where a new
+/// one would go.
+pub fn find_config(dotfiles_dir: &Path) -> anyhow::Result<PathBuf> {
+    let [yaml, lua] = FILE_NAMES.map(|name| dotfiles_dir.join(name));
+    match (yaml.exists(), lua.exists()) {
+        (true, true) => Err(crate::error::HeimdallError::Config(format!(
+            "{} has both heimdal.yaml and heimdal.lua. Keep one of them.",
+            dotfiles_dir.display()
+        ))
+        .into()),
+        (false, true) => Ok(lua),
+        _ => Ok(yaml),
+    }
+}
+
+/// A config file as the user wrote it.
+pub struct ConfigFile {
+    pub path: PathBuf,
+    /// Everything in the file, including keys heimdal doesn't know.
+    raw: serde_yaml_ng::Value,
+    text: String,
+    /// Keeps the hook functions of a Lua config callable.
+    pub program: Option<crate::lua_config::Program>,
+}
+
+impl ConfigFile {
+    pub fn is_lua(&self) -> bool {
+        is_lua(&self.path)
+    }
+
+    /// e.g. "heimdal.yaml", for messages.
+    pub fn name(&self) -> String {
+        let name = self.path.file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
+    }
+
+    /// Names a program mentions even if this run didn't use them. Empty for
+    /// YAML, where everything written is in the config.
+    pub fn mentioned(&self) -> HashSet<String> {
+        if self.is_lua() {
+            crate::lua_config::names_in(&self.text)
+        } else {
+            HashSet::new()
+        }
+    }
+
+    /// Keys heimdal doesn't recognize; see [`unknown_keys`].
+    pub fn unknown_keys(&self, config: &HeimdalConfig) -> Vec<String> {
+        unknown_keys(&self.raw, config)
+    }
+}
+
+pub fn is_lua(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "lua")
+}
+
 pub fn load_config(path: &Path) -> anyhow::Result<HeimdalConfig> {
+    load_config_file(path).map(|(_, config)| config)
+}
+
+pub fn load_config_file(path: &Path) -> anyhow::Result<(ConfigFile, HeimdalConfig)> {
     let content = std::fs::read_to_string(path).map_err(|e| {
         crate::error::HeimdallError::Config(format!(
             "Cannot read {}: {}. Run: heimdal init",
@@ -359,8 +445,23 @@ pub fn load_config(path: &Path) -> anyhow::Result<HeimdalConfig> {
             e
         ))
     })?;
-    serde_yaml_ng::from_str(&content)
-        .map_err(|e| crate::error::HeimdallError::Config(e.to_string()).into())
+    let parsed = if is_lua(path) {
+        crate::lua_config::load(&content, path)
+            .map(|(config, raw, program)| (config, raw, Some(program)))
+            .map_err(|e| e.to_string())
+    } else {
+        serde_yaml_ng::from_str(&content)
+            .and_then(|config| Ok((config, serde_yaml_ng::from_str(&content)?, None)))
+            .map_err(|e| e.to_string())
+    };
+    let (config, raw, program) = parsed.map_err(crate::error::HeimdallError::Config)?;
+    let file = ConfigFile {
+        path: path.to_owned(),
+        raw,
+        text: content,
+        program,
+    };
+    Ok((file, config))
 }
 
 pub fn resolve_profile(config: &HeimdalConfig, name: &str) -> anyhow::Result<Profile> {
@@ -509,7 +610,7 @@ pub fn validate_config(config: &HeimdalConfig) -> Vec<String> {
     }
 
     // Check for circular extends — report each cycle only once
-    let mut reported_cycles: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut reported_cycles: HashSet<String> = HashSet::new();
     for name in config.profiles.keys() {
         let mut chain: Vec<&str> = vec![];
         let mut current = name.as_str();
@@ -589,6 +690,53 @@ pub fn validate_config(config: &HeimdalConfig) -> Vec<String> {
     errors
 }
 
+/// Dotted paths of keys in `raw` that heimdal doesn't recognize, found by
+/// comparing the file with what survives in `HeimdalConfig`.
+fn unknown_keys(raw: &serde_yaml_ng::Value, config: &HeimdalConfig) -> Vec<String> {
+    use serde_yaml_ng::Value;
+
+    fn check(raw: Option<&Value>, known: Option<&Value>, path: &str, out: &mut Vec<String>) {
+        let (Some(Value::Mapping(raw)), Some(Value::Mapping(known))) = (raw, known) else {
+            return;
+        };
+        for key in raw.keys() {
+            if !known.contains_key(key) {
+                out.push(format!("{}{}", path, key.as_str().unwrap_or("?")));
+            }
+        }
+    }
+
+    let Ok(known) = serde_yaml_ng::to_value(config) else {
+        return vec![];
+    };
+    let mut out = Vec::new();
+    check(Some(raw), Some(&known), "", &mut out);
+    for section in ["packages", "toolchains"] {
+        check(
+            raw.get(section),
+            known.get(section),
+            &format!("{section}."),
+            &mut out,
+        );
+    }
+    for name in config.profiles.keys() {
+        let raw = raw.get("profiles").and_then(|p| p.get(name.as_str()));
+        let known = known.get("profiles").and_then(|p| p.get(name.as_str()));
+        let path = format!("profiles.{name}.");
+        check(raw, known, &path, &mut out);
+        for section in ["packages", "toolchains"] {
+            check(
+                raw.and_then(|r| r.get(section)),
+                known.and_then(|k| k.get(section)),
+                &format!("{path}{section}."),
+                &mut out,
+            );
+        }
+    }
+    out.sort();
+    out
+}
+
 /// Write a minimal valid heimdal.yaml to `path` for the given profile name.
 pub fn create_minimal_config(path: &std::path::Path, profile_name: &str) -> anyhow::Result<()> {
     let mut profiles = HashMap::new();
@@ -618,6 +766,7 @@ pub fn create_minimal_config(path: &std::path::Path, profile_name: &str) -> anyh
         hooks: ProfileHooks::default(),
         defaults: None,
         parallel_jobs: default_parallel_jobs(),
+        prune: PruneMode::default(),
     };
 
     crate::utils::ensure_parent_exists(path)?;
@@ -635,6 +784,42 @@ pub fn write_config(path: &Path, config: &HeimdalConfig) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_one_config_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let find = || find_config(dir.path()).map(|p| p.file_name().unwrap().to_owned());
+        assert_eq!(find().unwrap(), "heimdal.yaml");
+        std::fs::write(dir.path().join("heimdal.lua"), "").unwrap();
+        assert_eq!(find().unwrap(), "heimdal.lua");
+        std::fs::write(dir.path().join("heimdal.yaml"), "").unwrap();
+        assert!(find().unwrap_err().to_string().contains("both"));
+    }
+
+    #[test]
+    fn unknown_keys_are_reported_at_every_level() {
+        let yaml = r#"
+heimdal: { version: "1" }
+pakages: {}
+packages: { brew: [x] }
+profiles:
+  work:
+    package: {}
+    packages: { homebrew_cask: [slack] }
+"#;
+        assert_eq!(
+            unknown_keys(
+                &serde_yaml_ng::from_str(yaml).unwrap(),
+                &serde_yaml_ng::from_str(yaml).unwrap()
+            ),
+            [
+                "packages.brew",
+                "pakages",
+                "profiles.work.package",
+                "profiles.work.packages.homebrew_cask"
+            ]
+        );
+    }
 
     #[test]
     fn resolve_profile_merges_top_level_ignore() {
@@ -660,6 +845,7 @@ mod tests {
             hooks: ProfileHooks::default(),
             defaults: None,
             parallel_jobs: 4,
+            prune: PruneMode::default(),
         };
 
         let resolved = resolve_profile(&config, "test").unwrap();
@@ -701,6 +887,7 @@ mod tests {
             hooks: ProfileHooks::default(),
             defaults: None,
             parallel_jobs: 4,
+            prune: PruneMode::default(),
         };
 
         let resolved = resolve_profile(&config, "test").unwrap();
@@ -747,6 +934,7 @@ mod tests {
             },
             defaults: None,
             parallel_jobs: 4,
+            prune: PruneMode::default(),
         };
 
         let resolved = resolve_profile(&config, "test").unwrap();
@@ -954,6 +1142,7 @@ pip: [black]
             hooks: ProfileHooks::default(),
             defaults: None,
             parallel_jobs: 4,
+            prune: PruneMode::default(),
         };
 
         let resolved = resolve_profile(&config, "test").unwrap();
@@ -1016,6 +1205,7 @@ pip: [black]
             hooks: ProfileHooks::default(),
             defaults: None,
             parallel_jobs: 4,
+            prune: PruneMode::default(),
         };
 
         let errors = validate_config(&config);
