@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [3.5.0] - 2026-12-27
+## [3.5.0] - 2026-12-28
 
 **Before upgrading:** `apply` and `sync` now exit with an error when a package,
 dotfile or template fails, so scripts that ignored such failures may stop.
@@ -78,7 +78,9 @@ enabled, will start applying changes.
   layout of `heimdal.yaml`. If a layout can't be edited in place, the original
   is saved as `heimdal.yaml.bak` first.
 - The README's install commands pointed at a branch and an APT address that
-  don't exist. Releases now include the `.deb`, `.rpm` and `.apk` packages, whose
+  don't exist, and its steps for a new machine left out `heimdal init`. In
+  `examples/full.yaml`, templates were in a place heimdal ignores.
+- Releases now include the `.deb`, `.rpm` and `.apk` packages, whose
   workflow never ran.
 - Releases fail early when the tag doesn't match the version in `Cargo.toml`,
   as happened with v3.4.0 and v3.4.1.
@@ -89,6 +91,18 @@ enabled, will start applying changes.
   something printed a message while it was running.
 - `apply` printed nothing when its output was piped or logged, so auto-sync
   logs were empty.
+- On a new machine, most Homebrew packages could fail to install: heimdal ran
+  several installs at once, and those that share a dependency got in each
+  other's way. It now installs one Homebrew formula at a time, next to apps and
+  other package managers, and tries again if another `brew` was in the way.
+- Homebrew packages from a tap (`owner/tap/name`) were installed again by every
+  `apply` and listed as missing by `status --packages`. Installed packages that
+  are listed by an alias (`golang`), or apps listed under `homebrew`, no longer
+  show up as a change either.
+- When a package fails, `apply` shows Homebrew's actual error instead of the
+  progress messages and unrelated warnings before it.
+- `status --packages` no longer lists packages for another operating system as
+  missing.
 
 ### Security
 

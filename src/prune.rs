@@ -46,7 +46,7 @@ pub struct PrunePlan {
 /// for `typescript@5`.
 fn bare_name<'a>(field: &str, id: &'a str) -> &'a str {
     match field {
-        "homebrew" | "homebrew_casks" => id.rsplit('/').next().unwrap_or(id),
+        "homebrew" | "homebrew_casks" => crate::packages::listed_name(field, id),
         // Skip index 0 so scoped npm names (`@scope/pkg`) stay intact.
         "npm" | "cargo" | "go" => match id.rfind('@') {
             Some(i) if i > 0 => &id[..i],
