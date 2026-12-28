@@ -103,7 +103,7 @@ fn read(home: &TempDir, file: &str) -> String {
 
 #[test]
 fn package_from_a_tap_is_installed_once() {
-    let home = setup("{ homebrew: [someone/tap/tool] }", "tool\n");
+    let home = setup("{ homebrew: [someone/tap/made-up] }", "made-up\n");
     heimdal(&home, &["apply"]).success();
     heimdal(&home, &["apply"])
         .success()
@@ -111,7 +111,7 @@ fn package_from_a_tap_is_installed_once() {
     assert_eq!(read(&home, "installs"), "");
     heimdal(&home, &["status", "--packages"])
         .success()
-        .stdout(contains("tool").not());
+        .stdout(contains("made-up").not());
 }
 
 /// `brew list` shows `go`, and doesn't show `slack` among the formulae, so
@@ -187,10 +187,10 @@ fn packages_for_another_system_are_not_missing() {
     let other = if cfg!(target_os = "macos") {
         "apt: [elsewhere]"
     } else {
-        "mas: [{ name: elsewhere, id: 1 }]"
+        "mas: [{ name: elsewhere, id: 987654321 }]"
     };
     let home = setup(&format!("{{ homebrew: [git, jq], {other} }}"), "git\n");
     heimdal(&home, &["status", "--packages"])
         .success()
-        .stdout(contains("- jq").and(contains("elsewhere").or(contains("- 1")).not()));
+        .stdout(contains("- jq").and(contains("elsewhere").or(contains("987654321")).not()));
 }
