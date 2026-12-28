@@ -14,7 +14,6 @@
 //! infrastructure directly rather than a separate pipeline.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
 use crate::packages::{capture_stdout, check_command_available, maybe_skip_installed, WorkItem};
 
@@ -416,17 +415,7 @@ pub fn install_toolchains_for_profile(
         return Ok(outcome);
     }
 
-    let bar = Arc::new(stage.package_bar(work.len()));
-    let (failures, successes) = crate::packages::run_parallel(work, bar, parallel_jobs);
-    outcome.failed = failures;
-
-    if !dry_run {
-        for (manager_field, pkg) in &successes {
-            state.record_installed(manager_field, [pkg.clone()]);
-        }
-        outcome.installed = successes;
-    }
-
+    crate::packages::run_and_record(work, dry_run, stage, parallel_jobs, state, &mut outcome);
     Ok(outcome)
 }
 

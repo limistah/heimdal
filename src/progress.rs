@@ -104,19 +104,62 @@ pub struct FailedPackage {
 /// and `heimdal packages report` always have the full text.
 const FAILURE_REASON_MAX_LINES: usize = 4;
 
+/// The part of a command's output that says what went wrong. Homebrew puts
+/// progress and unrelated warnings before the error and repeats some errors.
+/// Output without a recognizable error is kept, except for progress.
+fn relevant(output: &str) -> Vec<String> {
+    let is_error = |line: &str| {
+        let l = line.trim_start().to_lowercase();
+        ["error", "e:", "fatal", "failed", "npm err"]
+            .iter()
+            .any(|e| l.starts_with(e))
+            // Homebrew's way to say that a package doesn't exist.
+            || l.starts_with("warning: no available")
+            || (l.starts_with("warning: cask") && l.contains("is unavailable"))
+    };
+    let all: Vec<&str> = output.lines().filter(|l| !l.trim().is_empty()).collect();
+    let mut lines = all.clone();
+    lines.retain(|l| {
+        !["==>", "✔", "✘"]
+            .iter()
+            .any(|p| l.trim_start().starts_with(p))
+    });
+    if lines.is_empty() {
+        lines = all;
+    }
+
+    if let Some(mut start) = lines.iter().position(|l| is_error(l)) {
+        // Homebrew says which requirement in the lines right before this error.
+        if lines[start].contains("nsatisfied requirement") {
+            let is_reason = |l: &str| !l.starts_with([' ', '\t']) && !l.starts_with("Warning:");
+            while start > 0 && is_reason(lines[start - 1]) {
+                start -= 1;
+            }
+        }
+        lines.drain(..start);
+    }
+    let mut lines: Vec<String> = lines
+        .iter()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    lines.dedup();
+    lines
+}
+
 /// Group failures that share the exact same error message, preserving the
 /// order each message first appeared in. Returns `(reason, labels)`.
-pub(crate) fn group_failures(failures: &[FailedPackage]) -> Vec<(String, Vec<String>)> {
-    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+fn group_failures(failures: &[FailedPackage]) -> Vec<(Vec<String>, Vec<String>)> {
+    let mut groups: Vec<(Vec<String>, Vec<String>)> = Vec::new();
     for f in failures {
         let label = if f.manager.is_empty() {
             f.name.clone()
         } else {
             format!("{} ({})", f.name, f.manager)
         };
-        match groups.iter_mut().find(|(r, _)| *r == f.reason) {
+        let reason = relevant(&f.reason);
+        match groups.iter_mut().find(|(r, _)| *r == reason) {
             Some((_, labels)) => labels.push(label),
-            None => groups.push((f.reason.clone(), vec![label])),
+            None => groups.push((reason, vec![label])),
         }
     }
     groups
@@ -197,17 +240,7 @@ pub fn package_problems(failures: &[FailedPackage], log: Option<&str>) -> Vec<Pr
                     format!("{} {kind}packages failed for the same reason", labels.len())
                 }
             };
-            let reason: Vec<&str> = reason
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .collect();
-            details.extend(
-                reason
-                    .iter()
-                    .take(FAILURE_REASON_MAX_LINES)
-                    .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")),
-            );
+            details.extend(reason.iter().take(FAILURE_REASON_MAX_LINES).cloned());
             if reason.len() > FAILURE_REASON_MAX_LINES {
                 let more = reason.len() - FAILURE_REASON_MAX_LINES;
                 details.push(format!("… {more} more line(s) in the log"));
@@ -566,6 +599,13 @@ impl PackageBar {
         self.stage.added(pkg, &took(elapsed));
     }
 
+    /// The install had nothing to do: the package is there as `installed_as`.
+    pub fn record_unchanged(&self, pkg: &str, installed_as: &str) {
+        self.finish(pkg, false);
+        self.stage
+            .note(format!("{pkg} is already installed as {installed_as}"));
+    }
+
     pub fn record_failure(&self, pkg: &str) {
         self.finish(pkg, true);
         self.stage.println(format!("{} {pkg}", "✗".red()));
@@ -687,6 +727,62 @@ mod tests {
         let lines = got[0].lines(60);
         assert!(lines.iter().any(|l| l.ends_with("pkg69")));
         assert!(lines.iter().all(|l| console::measure_text_width(l) <= 60));
+    }
+
+    /// Outputs of Homebrew 7, apt, apk and cargo.
+    #[test]
+    fn reason_starts_at_the_error() {
+        let noise = "==> Downloading Homebrew API data\n\
+                     ✔︎ JSON API packages.arm64_golden_gate.jws.json\n";
+        for (output, want) in [
+            (
+                "Warning: The following taps are not trusted:\n  a/b\n\nTrust it with:\n  \
+                 brew trust a/b\nError: x: disabled!\nError: x: disabled!",
+                vec!["Error: x: disabled!"],
+            ),
+            (
+                "Warning: No available formula with the name \"x\". Did you mean y?",
+                vec!["Warning: No available formula with the name \"x\". Did you mean y?"],
+            ),
+            (
+                "Warning: Cask 'x' is unavailable: No Cask with this name exists.",
+                vec!["Warning: Cask 'x' is unavailable: No Cask with this name exists."],
+            ),
+            (
+                "Warning: The following taps are not trusted:\n  a/b\nFor more information, see:\n  \
+                 https://docs.brew.sh/Tap-Trust\nmas: This formula requires macOS.\n\
+                 Error: An unsatisfied requirement failed this build.",
+                vec![
+                    "mas: This formula requires macOS.",
+                    "Error: An unsatisfied requirement failed this build.",
+                ],
+            ),
+            (
+                "✘ Bottle x (1.0)\nError: x: Failed to download\n✘ Bottle y (1.0)\n\
+                 Error: y: Failed to download",
+                vec!["Error: x: Failed to download", "Error: y: Failed to download"],
+            ),
+            ("something else", vec!["something else"]),
+            (
+                "Reading package lists...\nE: Unable to locate package x",
+                vec!["E: Unable to locate package x"],
+            ),
+            (
+                "ERROR: unable to select packages:\n  x (no such package):\n    required by: world[x]",
+                vec![
+                    "ERROR: unable to select packages:",
+                    "x (no such package):",
+                    "required by: world[x]",
+                ],
+            ),
+            (
+                "    Updating crates.io index\nerror: could not find `x` in registry",
+                vec!["error: could not find `x` in registry"],
+            ),
+        ] {
+            assert_eq!(relevant(&format!("{noise}{output}")), want);
+        }
+        assert_eq!(relevant(noise).len(), 2, "never hide everything");
     }
 
     #[test]

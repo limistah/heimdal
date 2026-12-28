@@ -184,7 +184,7 @@ fn format_package_line(
         Some(sets) => {
             let is_installed = sets
                 .get(manager_field)
-                .map(|ids| ids.contains(pkg))
+                .map(|ids| ids.contains(crate::packages::listed_name(manager_field, pkg)))
                 .unwrap_or(false);
             format!(
                 "  - {} ({})",
