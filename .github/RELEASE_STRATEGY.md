@@ -1,10 +1,14 @@
 # Releasing heimdal
 
-Work goes into `dev`. A release is `dev` merged into `master`, then a tag on `master`. Pushing the tag does the rest.
+```
+pull requests → dev → master → PR "Release vX.Y.Z" → release → published
+```
 
-```
-feature PRs → dev → PR "Release vX.Y.Z" → master → tag vX.Y.Z → published
-```
+- `dev`: where work lands.
+- `master`: tested and ready to be released.
+- `release`: what is published. It only accepts pull requests from `master`, and **merging one is the release**.
+
+Nobody pushes tags. The release workflow creates the tag, and a tag pushed by hand starts nothing. [Branch rules](BRANCH_PROTECTION.md) has the settings behind this.
 
 ## Version numbers
 
@@ -32,26 +36,21 @@ For anything listed, make sure its code is in `dev`.
 In one PR into `dev`:
 
 - Set `version` in `Cargo.toml`, then run `cargo check` to update `Cargo.lock`.
-- In `CHANGELOG.md`, rename `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD` and add an empty `[Unreleased]` above it. Start with what users must know before upgrading.
+- In `CHANGELOG.md`, rename `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD` and add an empty `[Unreleased]` above it. This section becomes the release notes, so start with what users must know before upgrading.
 
 ### 3. Merge `dev` into `master`
 
-Open a PR from `dev` to `master` titled "Release vX.Y.Z". Wait for CI, then use a **merge commit**. Squashing makes the two branches drift apart.
+Open a PR from `dev` to `master`. Wait for CI, then use a **merge commit**. Squashing makes the two branches drift apart. This publishes nothing yet.
 
 CI can show a macOS job as failed when it was only cancelled after waiting for a runner. Re-run it.
 
 If packaging changed, run the "Build Packages" workflow by hand with the last released version; it builds the `.deb`, `.rpm` and `.apk` without publishing.
 
-### 4. Tag
+### 4. Release
 
-```bash
-git fetch origin
-git show origin/master:Cargo.toml | grep -m1 ^version   # must be X.Y.Z
-git tag vX.Y.Z origin/master
-git push origin vX.Y.Z
-```
+Open a PR from `master` to `release` titled "Release vX.Y.Z". The check named "Check the release" shows the version and its release notes. It fails if the PR isn't from `master`, the version is already out, or `CHANGELOG.md` has no section for it.
 
-**This can't be undone:** a version on crates.io can be yanked but never replaced.
+Merging the PR publishes the version. **This can't be undone:** a version on crates.io can be yanked but never replaced.
 
 ### 5. Check and announce
 
@@ -60,14 +59,14 @@ git push origin vX.Y.Z
 - Publish the wiki changes for this version. The wiki has no pull requests and goes live on push, so they wait on a branch until now.
 - Optionally, post in GitHub Discussions.
 
-## What the tag does
+## What merging into `release` does
 
 `.github/workflows/release.yml` runs these in order, and stops if one fails:
 
-1. Checks that the tag matches `Cargo.toml`
+1. Checks the version and takes its notes from `CHANGELOG.md`
 2. Lints and tests
 3. Builds macOS (ARM, Intel) and static Linux (x86_64, ARM64) binaries
-4. Creates the GitHub release with the binaries and `checksums.txt`
+4. Creates the tag, and the GitHub release with the notes, the merged pull requests, the binaries and `checksums.txt`
 5. Then, independently of each other:
    - publishes to crates.io
    - updates the formula in [homebrew-tap](https://github.com/limistah/homebrew-tap)
@@ -77,28 +76,19 @@ Nothing is published before step 4.
 
 ## When something fails
 
-- **Before the GitHub release exists:** re-run the failed jobs. If the code needs a fix, delete the tag (`git push origin :vX.Y.Z`), fix it through `dev` and `master`, and tag again.
+- **Before the GitHub release exists:** re-run the failed jobs. If the code needs a fix, bring it through `dev` and `master` and open another PR into `release` with the same version.
 - **After it exists:** re-run only the failed job. If the code needs a fix, release the next patch version.
 
 ## Hotfixes
 
-Branch from `master`, fix and set the patch version, open a PR into `master`, tag as above, then merge `master` back into `dev`.
-
-## Secrets
-
-In Settings → Secrets → Actions:
-
-| Secret | For |
-|---|---|
-| `CARGO_REGISTRY_TOKEN` | Publishing to [crates.io](https://crates.io/settings/tokens) |
-| `HOMEBREW_TAP_TOKEN` | Pushing to `limistah/homebrew-tap` |
+Branch from `master`, fix and set the patch version, open a PR into `master`, release as above, then merge `master` back into `dev`.
 
 ## Where people get heimdal
 
 | Channel | Updated by |
 |---|---|
-| GitHub releases and `install.sh` | The tag |
-| Homebrew (macOS) | The tag |
-| crates.io | The tag |
-| `.deb`, `.rpm`, `.apk` on the GitHub release | The tag |
+| GitHub releases and `install.sh` | The release workflow |
+| Homebrew (macOS) | The release workflow |
+| crates.io | The release workflow |
+| `.deb`, `.rpm`, `.apk` on the GitHub release | The release workflow |
 | [apt-repo](https://github.com/limistah/apt-repo), [apk-repo](https://github.com/limistah/apk-repo) | **Not maintained**: apt-repo is still at 3.0.1 |

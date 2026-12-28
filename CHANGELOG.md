@@ -82,8 +82,8 @@ enabled, will start applying changes.
   `examples/full.yaml`, templates were in a place heimdal ignores.
 - Releases now include the `.deb`, `.rpm` and `.apk` packages, whose
   workflow never ran.
-- Releases fail early when the tag doesn't match the version in `Cargo.toml`,
-  as happened with v3.4.0 and v3.4.1.
+- A release can't have a different version than `Cargo.toml` any more, as v3.4.0
+  and v3.4.1 did: the release workflow creates the tag itself.
 - Auto-sync through cron ran at the wrong times for intervals of an hour or
   more. Intervals cron can't express are now rejected, and failures to install
   the systemd timer or cron entry are reported.
